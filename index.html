@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Domain Probe Monitoring</title>
+<title>域名探针监控</title>
 <style>
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; overflow-x: clip; }
@@ -12,6 +12,10 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; co
 #backdrop::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.15); }
 main { position: relative; z-index: 10; max-width: 720px; margin: 0 auto; padding: 16px; }
 h1 { color: #fff; margin: 8px 0 4px; font-size: 26px; text-shadow: 0 1px 8px rgba(0,0,0,.4); }
+.header-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.lang-switch { display: flex; gap: 6px; flex: none; margin-top: 8px; }
+.lang-switch button { min-height: 36px; padding: 6px 12px; background: rgba(255,255,255,.85); }
+.lang-switch button.active { background: #059669; color: #fff; border-color: #059669; }
 .subtitle { color: rgba(255,255,255,.85); margin: 0 0 16px; }
 .glass { background: rgba(255,255,255,.78); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.6); border-radius: 18px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
 .summary { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; }
@@ -84,75 +88,75 @@ footer { color: rgba(255,255,255,.8); font-size: 13px; margin: 14px 2px; }
 <body>
 <div id="backdrop" aria-hidden="true"></div>
 <main>
-  <h1>Domain Probe Monitoring</h1>
-  <p class="subtitle">Server-side probes: DNS (A, AAAA, CNAME, MX, NS, TXT, SRV) via DNS-over-HTTPS plus HTTPS/HTTP reachability. Any DNS hit means online.</p>
+  <div class="header-row"><h1 id="pageTitle">域名探针监控</h1><div class="lang-switch" role="group" aria-label="Language / 语言"><button id="langZh" type="button" class="active">中文</button><button id="langEn" type="button">English</button></div></div>
+  <p class="subtitle" id="subtitle">服务端探针：通过 DNS-over-HTTPS 查询 DNS（A、AAAA、CNAME、MX、NS、TXT、SRV）并检测 HTTPS/HTTP 可达性。任何 DNS 命中即视为在线。</p>
 
   <section class="summary" aria-label="Summary">
-    <div class="glass stat"><div class="label"><span class="dot blue"></span>Total servers</div><div class="num" id="statTotal">0</div></div>
-    <div class="glass stat"><div class="label"><span class="dot green"></span>Online servers</div><div class="num" id="statOnline">0</div></div>
-    <div class="glass stat offline"><div class="label"><span class="dot red"></span>Offline servers</div><div class="num" id="statOffline">0</div></div>
+    <div class="glass stat"><div class="label"><span class="dot blue"></span><span id="totalLabel">服务器总数</span></div><div class="num" id="statTotal">0</div></div>
+    <div class="glass stat"><div class="label"><span class="dot green"></span><span id="onlineLabel">在线服务器</span></div><div class="num" id="statOnline">0</div></div>
+    <div class="glass stat offline"><div class="label"><span class="dot red"></span><span id="offlineLabel">离线服务器</span></div><div class="num" id="statOffline">0</div></div>
   </section>
 
   <div class="glass statusbar">
-    <span><span class="dot amber"></span> Degraded: <b id="statDegraded">0</b></span>
-    <span><span class="dot grey"></span> Unknown: <b id="statUnknown">0</b></span>
-    <span id="lastRound">Last round: —</span>
+    <span><span class="dot amber"></span> <span id="degradedLabel">降级</span>: <b id="statDegraded">0</b></span>
+    <span><span class="dot grey"></span> <span id="unknownLabel">未知</span>: <b id="statUnknown">0</b></span>
+    <span id="lastRound">上轮：—</span>
   </div>
 
   <section class="glass toolbar">
     <div class="toolbar-row">
       <div class="add-row" style="flex:1;min-width:220px">
-        <input type="text" id="domainInput" placeholder="Add domain, e.g. example.com (comma/newline separated for batch)">
-        <button class="primary" id="addBtn" type="button">Add</button>
+        <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
+        <button class="primary" id="addBtn" type="button">添加</button>
       </div>
-      <label>Interval
+      <label><span id="intervalLabel">间隔</span>
         <select id="intervalSelect">
-          <option value="10000">10 seconds</option>
-          <option value="30000" selected>30 seconds</option>
-          <option value="60000">1 minute</option>
-          <option value="300000">5 minutes</option>
+          <option value="10000" id="opt10">10 秒</option>
+          <option value="30000" id="opt30" selected>30 秒</option>
+          <option value="60000" id="opt60">1 分钟</option>
+          <option value="300000" id="opt300">5 分钟</option>
         </select>
       </label>
-      <button id="pauseAllBtn" type="button">Pause all</button>
-      <button class="primary" id="checkAllBtn" type="button">Check now</button>
+      <button id="pauseAllBtn" type="button">全部暂停</button>
+      <button class="primary" id="checkAllBtn" type="button">立即检测</button>
       <span class="bg-wrap">
-        <button id="bgBtn" type="button" aria-expanded="false">Custom background</button>
-        <div class="glass bg-panel" id="bgPanel" role="dialog" aria-label="Custom background">
+        <button id="bgBtn" type="button" aria-expanded="false">自定义背景</button>
+        <div class="glass bg-panel" id="bgPanel" role="dialog" aria-label="自定义背景">
           <div class="row">
-            <label>Background brightness: <b id="brightnessValue">100%</b>
+            <label><span id="brightnessLabel">背景亮度</span>: <b id="brightnessValue">100%</b>
               <input type="range" id="brightnessSlider" min="60" max="200" value="100">
             </label>
           </div>
           <div class="row">
-            <label>Upload image (JPG/PNG, max 10MB)
+            <label><span id="uploadLabel">上传图片（JPG/PNG，最大 10MB）</span>
               <input type="file" id="bgFile" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
             </label>
           </div>
           <hr>
           <div class="row">
-            <label>Image URL (http/https, JPG/PNG/WebP, max 10MB)
+            <label><span id="imageUrlLabel">图片链接（http/https，JPG/PNG/WebP，最大 10MB）</span>
               <input type="text" id="bgUrl" placeholder="https://example.com/background.jpg">
             </label>
-            <button id="bgUrlBtn" type="button">Set from link</button>
+            <button id="bgUrlBtn" type="button">从链接设置</button>
             <span class="hint" id="bgSourceHint"></span>
           </div>
           <div class="row">
-            <button id="bgResetBtn" type="button">Restore default background</button>
-            <button id="bgCloseBtn" type="button">Close</button>
+            <button id="bgResetBtn" type="button">恢复默认背景</button>
+            <button id="bgCloseBtn" type="button">关闭</button>
           </div>
         </div>
       </span>
     </div>
-    <p class="hint">DNS types checked: A, AAAA, CNAME, MX, NS, TXT, SRV. Resolvable means online; degraded means resolved by DNS but a DNS channel failed.</p>
+    <p class="hint" id="toolbarHint">检测的 DNS 类型：A、AAAA、CNAME、MX、NS、TXT、SRV。能解析即在线；降级指 DNS 已解析但某个 DNS 通道失败。</p>
   </section>
 
   <section id="grid" aria-label="Probes"></section>
 
   <section class="glass" id="events">
-    <b>Events</b>
-    <ul id="eventList"><li>No status changes yet.</li></ul>
+    <b id="eventsTitle">事件</b>
+    <ul id="eventList"><li data-empty>暂无状态变化。</li></ul>
   </section>
-  <footer>Polling runs while this page is open. The probe list is stored server-side.</footer>
+  <footer id="footerText">页面打开时轮询。探针列表存储在服务端。</footer>
 </main>
 <script>
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
@@ -162,10 +166,72 @@ let prevStatus = {};
 let pollTimer = null;
 let allPaused = false;
 
+const I18N = {
+  zh: {
+    title: "域名探针监控",
+    subtitle: "服务端探针：通过 DNS-over-HTTPS 查询 DNS（A、AAAA、CNAME、MX、NS、TXT、SRV）并检测 HTTPS/HTTP 可达性。任何 DNS 命中即视为在线。",
+    total: "服务器总数", online: "在线服务器", offline: "离线服务器", degraded: "降级", unknown: "未知",
+    lastRound: "上轮：", addPlaceholder: "添加域名，如 example.com（批量用逗号/换行分隔）",
+    add: "添加", interval: "间隔", opt10: "10 秒", opt30: "30 秒", opt60: "1 分钟", opt300: "5 分钟",
+    pauseAll: "全部暂停", resumeAll: "全部恢复", checkNow: "立即检测", customBg: "自定义背景",
+    brightness: "背景亮度", upload: "上传图片（JPG/PNG，最大 10MB）",
+    imageUrl: "图片链接（http/https，JPG/PNG/WebP，最大 10MB）", setFromLink: "从链接设置",
+    restoreBg: "恢复默认背景", close: "关闭",
+    hint: "检测的 DNS 类型：A、AAAA、CNAME、MX、NS、TXT、SRV。能解析即在线；降级指 DNS 已解析但某个 DNS 通道失败。",
+    events: "事件", noEvents: "暂无状态变化。", footer: "页面打开时轮询。探针列表存储在服务端。",
+    statusOnline: "在线", statusDegraded: "降级", statusOffline: "离线", statusUnknown: "未知",
+    paused: "已暂停", availability: "可用率", recentLatency: "最近延迟", average: "平均延迟",
+    checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", consecutiveFailures: "连续失败",
+    channelDetails: "通道详情", pause: "暂停", resume: "恢复", del: "删除",
+    confirmDelete: "删除 ", couldNotAdd: "无法添加：", imageTooBig: "图片超过 10MB",
+    bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景"
+  },
+  en: {
+    title: "Domain Probe Monitoring",
+    subtitle: "Server-side probes: DNS (A, AAAA, CNAME, MX, NS, TXT, SRV) via DNS-over-HTTPS plus HTTPS/HTTP reachability. Any DNS hit means online.",
+    total: "Total servers", online: "Online servers", offline: "Offline servers", degraded: "Degraded", unknown: "Unknown",
+    lastRound: "Last round: ", addPlaceholder: "Add domain, e.g. example.com (comma/newline separated for batch)",
+    add: "Add", interval: "Interval", opt10: "10 seconds", opt30: "30 seconds", opt60: "1 minute", opt300: "5 minutes",
+    pauseAll: "Pause all", resumeAll: "Resume all", checkNow: "Check now", customBg: "Custom background",
+    brightness: "Background brightness", upload: "Upload image (JPG/PNG, max 10MB)",
+    imageUrl: "Image URL (http/https, JPG/PNG/WebP, max 10MB)", setFromLink: "Set from link",
+    restoreBg: "Restore default background", close: "Close",
+    hint: "DNS types checked: A, AAAA, CNAME, MX, NS, TXT, SRV. Resolvable means online; degraded means resolved by DNS but a DNS channel failed.",
+    events: "Events", noEvents: "No status changes yet.", footer: "Polling runs while this page is open. The probe list is stored server-side.",
+    statusOnline: "Online", statusDegraded: "Degraded", statusOffline: "Offline", statusUnknown: "Unknown",
+    paused: "paused", availability: "Availability", recentLatency: "Recent latency", average: "Average",
+    checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", consecutiveFailures: "Consecutive failures",
+    channelDetails: "Channel details", pause: "Pause", resume: "Resume", del: "Delete",
+    confirmDelete: "Delete ", couldNotAdd: "Could not add: ", imageTooBig: "Image is larger than 10MB",
+    bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background"
+  }
+};
+let lang = "zh";
+try { const saved = localStorage.getItem("probe-lang"); if (saved === "zh" || saved === "en") lang = saved; } catch (e) {}
+function t(key) { return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key; }
+function translateReason(reason) {
+  if (lang !== "zh" || !reason) return reason || "";
+  if (reason === "No conclusive result") return "无确定结果";
+  if (reason === "DNS channels failed and HTTP(S) unreachable; cannot confirm") return "DNS 通道失败且 HTTP(S) 不可达；无法确认";
+  if (reason === "NXDOMAIN: no record in A/AAAA/CNAME/MX/NS/TXT/SRV") return "NXDOMAIN：A/AAAA/CNAME/MX/NS/TXT/SRV 均无记录";
+  if (reason === "No record in A/AAAA/CNAME/MX/NS/TXT/SRV") return "A/AAAA/CNAME/MX/NS/TXT/SRV 均无记录";
+  const m = reason.match(/^Resolved via (.+)$/);
+  if (m) {
+    const parts = m[1].split(";");
+    const head = parts[0].trim();
+    const tail = parts.slice(1).join(";").trim()
+      .replace(/^(HTTPS|HTTP) reachable$/, "$1 可达")
+      .replace(/^HTTP\(S\) unreachable$/, "HTTP(S) 不可达")
+      .replace(/^partial DNS channel failure, degraded$/, "部分 DNS 通道失败，降级");
+    return "通过 " + head + " 解析" + (tail ? "；" + tail : "");
+  }
+  return reason;
+}
+
 const $ = (id) => document.getElementById(id);
 
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
-function statusLabel(s) { return { online: "Online", degraded: "Degraded", offline: "Offline", unknown: "Unknown" }[s] || s; }
+function statusLabel(s) { return { online: t("statusOnline"), degraded: t("statusDegraded"), offline: t("statusOffline"), unknown: t("statusUnknown") }[s] || s; }
 
 async function api(path, opts) {
   const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
@@ -180,7 +246,7 @@ function applyBackground(bg) {
   backdrop.style.backgroundImage = "linear-gradient(rgba(0,0,0,.15), rgba(0,0,0,.15)), url(" + JSON.stringify(url).slice(1, -1) + ")";
   backdrop.style.filter = "brightness(" + ((bg && bg.brightness) || 100) + "%)";
   if (bg && bg.brightness) { $("brightnessSlider").value = bg.brightness; $("brightnessValue").textContent = bg.brightness + "%"; }
-  $("bgSourceHint").textContent = bg && bg.sourceUrl ? ("Current background from link: " + bg.sourceUrl) : "";
+  $("bgSourceHint").textContent = bg && bg.sourceUrl ? (t("bgFromLink") + bg.sourceUrl) : "";
 }
 
 async function loadBackground() {
@@ -199,31 +265,31 @@ function render() {
     const card = document.createElement("article");
     card.className = "glass card";
     const methods = (p.resolutionMethods || []).map((m) => '<span class="method">' + esc(m) + '</span>').join("");
-    const reason = p.lastResult ? esc(p.lastResult.reason || "") : "";
+    const reason = p.lastResult ? esc(translateReason(p.lastResult.reason || "")) : "";
     const hist = (p.history || []).map((s) => '<span class="' + esc(s) + '" title="' + esc(s) + '"></span>').join("");
     const channels = p.lastResult ? JSON.stringify(p.lastResult.channels, null, 2) : "No probe yet.";
     card.innerHTML =
       "<h2>" + esc(p.domain) + "</h2>" +
-      '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (paused)" : "") + "</span> " + methods +
-      '<div class="meta">Availability: ' + (p.availability == null ? "—" : p.availability + "%") +
-      " &middot; Recent latency: " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") +
-      " &middot; Average: " + (p.averageLatencyMs == null ? "—" : p.averageLatencyMs + " ms") +
-      "<br>Checks: " + p.checkCount + " &middot; Last check: " + esc(p.lastCheckAt || "—") +
-      " &middot; Resolved IP: " + esc(p.resolvedIp || "—") +
-      " &middot; Consecutive failures: " + p.consecutiveFailures +
+      '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + "</span> " + methods +
+      '<div class="meta">' + t("availability") + ": " + (p.availability == null ? "—" : p.availability + "%") +
+      " &middot; " + t("recentLatency") + ": " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") +
+      " &middot; " + t("average") + ": " + (p.averageLatencyMs == null ? "—" : p.averageLatencyMs + " ms") +
+      "<br>" + t("checks") + ": " + p.checkCount + " &middot; " + t("lastCheck") + ": " + esc(p.lastCheckAt || "—") +
+      " &middot; " + t("resolvedIp") + ": " + esc(p.resolvedIp || "—") +
+      " &middot; " + t("consecutiveFailures") + ": " + p.consecutiveFailures +
       (reason ? "<br>" + reason : "") + "</div>" +
       '<div class="history" aria-label="Last 40 checks">' + hist + "</div>" +
       '<div class="card-actions">' +
-      '<button type="button" data-act="check">Check now</button>' +
-      '<button type="button" data-act="details">Channel details</button>' +
-      '<button type="button" data-act="pause">' + (p.paused ? "Resume" : "Pause") + "</button>" +
-      '<button type="button" class="danger" data-act="delete">Delete</button>' +
+      '<button type="button" data-act="check">' + t("checkNow") + '</button>' +
+      '<button type="button" data-act="details">' + t("channelDetails") + '</button>' +
+      '<button type="button" data-act="pause">' + (p.paused ? t("resume") : t("pause")) + "</button>" +
+      '<button type="button" class="danger" data-act="delete">' + t("del") + '</button>' +
       "</div>" +
-      '<details><summary>Channel details</summary><pre>' + esc(channels) + "</pre></details>";
+      '<details><summary>' + t("channelDetails") + '</summary><pre>' + esc(channels) + "</pre></details>";
     card.querySelector('[data-act="check"]').addEventListener("click", () => checkOne(p.domain));
     card.querySelector('[data-act="details"]').addEventListener("click", () => { const d = card.querySelector("details"); d.open = !d.open; });
     card.querySelector('[data-act="pause"]').addEventListener("click", () => togglePause(p.domain, !p.paused));
-    card.querySelector('[data-act="delete"]').addEventListener("click", async () => { if (confirm("Delete " + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } });
+    card.querySelector('[data-act="delete"]').addEventListener("click", async () => { if (confirm(t("confirmDelete") + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } });
     grid.appendChild(card);
   });
 }
@@ -231,13 +297,13 @@ function render() {
 function recordEvents(list) {
   const el = $("eventList");
   if (!list.length) return;
-  if (el.querySelector("li") && el.textContent.includes("No status changes")) el.innerHTML = "";
+  if (el.querySelector("[data-empty]")) el.innerHTML = "";
   list.forEach((ev) => {
     const li = document.createElement("li");
     li.textContent = new Date(ev.at).toLocaleString() + ": " + ev.domain + " " + statusLabel(ev.from) + " → " + statusLabel(ev.to);
     el.prepend(li);
   });
-  $("lastRound").textContent = "Last round: " + new Date().toLocaleString();
+  $("lastRound").textContent = t("lastRound") + new Date().toLocaleString();
 }
 
 async function refresh() {
@@ -263,7 +329,7 @@ $("intervalSelect").addEventListener("change", startPolling);
 $("addBtn").addEventListener("click", async () => {
   const v = $("domainInput").value.trim(); if (!v) return;
   const d = await api("/api/probes", { method: "POST", body: JSON.stringify({ domains: v }) });
-  if (d.invalid && d.invalid.length) alert("Could not add: " + d.invalid.join(", "));
+  if (d.invalid && d.invalid.length) alert(t("couldNotAdd") + d.invalid.join(", "));
   $("domainInput").value = ""; await refresh(); await checkAll();
 });
 $("domainInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("addBtn").click(); });
@@ -271,7 +337,7 @@ $("checkAllBtn").addEventListener("click", checkAll);
 $("pauseAllBtn").addEventListener("click", async () => {
   allPaused = !allPaused;
   await api("/api/probes/pause-all", { method: "POST", body: JSON.stringify({ paused: allPaused }) });
-  $("pauseAllBtn").textContent = allPaused ? "Resume all" : "Pause all"; await refresh();
+  $("pauseAllBtn").textContent = allPaused ? t("resumeAll") : t("pauseAll"); await refresh();
 });
 
 // Background overlay panel: absolute popup, never shifts layout.
@@ -291,7 +357,7 @@ $("brightnessSlider").addEventListener("input", (e) => {
 });
 $("bgFile").addEventListener("change", async (e) => {
   const f = e.target.files && e.target.files[0]; if (!f) return;
-  if (f.size > 10 * 1024 * 1024) { alert("Image is larger than 10MB"); return; }
+  if (f.size > 10 * 1024 * 1024) { alert(t("imageTooBig")); return; }
   const reader = new FileReader();
   reader.onload = async () => { try { applyBackground(await api("/api/background", { method: "POST", body: JSON.stringify({ dataUrl: reader.result }) })); } catch (err) { alert(err.message); } };
   reader.readAsDataURL(f);
@@ -303,6 +369,46 @@ $("bgUrlBtn").addEventListener("click", async () => {
 });
 $("bgResetBtn").addEventListener("click", async () => { applyBackground(await api("/api/background/reset", { method: "POST", body: JSON.stringify({}) })); });
 
+function applyLang() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.title = t("title");
+  $("pageTitle").textContent = t("title");
+  $("subtitle").textContent = t("subtitle");
+  $("totalLabel").textContent = t("total"); $("onlineLabel").textContent = t("online"); $("offlineLabel").textContent = t("offline");
+  $("degradedLabel").textContent = t("degraded"); $("unknownLabel").textContent = t("unknown");
+  $("lastRound").textContent = t("lastRound") + "—";
+  $("domainInput").placeholder = t("addPlaceholder");
+  $("addBtn").textContent = t("add");
+  $("intervalLabel").textContent = t("interval");
+  $("opt10").textContent = t("opt10"); $("opt30").textContent = t("opt30"); $("opt60").textContent = t("opt60"); $("opt300").textContent = t("opt300");
+  $("pauseAllBtn").textContent = allPaused ? t("resumeAll") : t("pauseAll");
+  $("checkAllBtn").textContent = t("checkNow");
+  $("bgBtn").textContent = t("customBg");
+  $("bgPanel").setAttribute("aria-label", t("bgPanelLabel"));
+  $("brightnessLabel").textContent = t("brightness");
+  $("uploadLabel").textContent = t("upload");
+  $("imageUrlLabel").textContent = t("imageUrl");
+  $("bgUrlBtn").textContent = t("setFromLink");
+  $("bgResetBtn").textContent = t("restoreBg");
+  $("bgCloseBtn").textContent = t("close");
+  $("toolbarHint").textContent = t("hint");
+  $("eventsTitle").textContent = t("events");
+  const empty = $("eventList").querySelector("[data-empty]"); if (empty) empty.textContent = t("noEvents");
+  $("footerText").textContent = t("footer");
+  $("langZh").classList.toggle("active", lang === "zh");
+  $("langEn").classList.toggle("active", lang === "en");
+  render();
+}
+function setLang(next) {
+  if (next !== "zh" && next !== "en") return;
+  lang = next;
+  try { localStorage.setItem("probe-lang", lang); } catch (e) {}
+  applyLang();
+}
+$("langZh").addEventListener("click", () => setLang("zh"));
+$("langEn").addEventListener("click", () => setLang("en"));
+
+applyLang();
 loadBackground().then(async () => { await refresh(); await checkAll(); startPolling(); });
 </script>
 </body>

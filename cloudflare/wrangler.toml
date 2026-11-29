@@ -1,0 +1,14 @@
+# KV namespace id for the live deployment (domain-probe-monitoring-probe-kv).
+# Recreate with:  wrangler kv namespace create PROBE_KV
+
+name = "domain-probe-monitoring"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+kv_namespaces = [
+  { binding = "PROBE_KV", id = "0068fdd24dd947c6b6f9fc778d5d356a" },
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"

@@ -16,6 +16,7 @@ Open http://localhost:3000 (set `PORT` to use another port). Requires Node.js 18
 - Per-probe pause, resume, delete, and immediate check, plus pause-all and check-now-all. The probe list persists server-side in `data/probes.json` (gitignored).
 - Polling every 30 seconds by default, adjustable from 10 seconds to 5 minutes.
 - Per-card availability, recent/average latency, check count, last check time, resolved IP, consecutive failures, last-40 history bars, per-channel details, and a status-change event stream.
+- Language switching: Chinese (default) / English toggle in the page header, saved in the browser (localStorage). All labels, buttons, status names, and probe result reasons switch; the backend reason strings stay in English in the API/channel details.
 - Custom background: upload JPG/PNG (max 10 MB) or set one from an http/https image URL (JPG/PNG/WebP, max 10 MB, fetched and validated server-side). Brightness slider 60%–200% (default 100%), restore-default button, overlay popup panel. Responsive on desktop, phone, tablet, and iPad.
 
 ## Judgement rule

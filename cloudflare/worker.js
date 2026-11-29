@@ -1,0 +1,520 @@
+// Domain Probe Monitoring — Cloudflare Worker version.
+// ES module Worker. No Node APIs, no fs, no Buffer.
+// Persistence via the PROBE_KV binding (keys: "probes", "background").
+// The Node version in the repository root is unchanged and uses
+// data/*.json files instead; this Worker is a separate deployment
+// target with the same /api/* JSON shapes and the same probe logic.
+// This is NOT an export of the hosted Muse artifact; it was rebuilt
+// from the described behaviour. See cloudflare/README.md.
+
+const PRESETS = ["doc.hidns.vip", "google.com", "github.com", "cloudflare.com", "baidu.com"];
+const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
+const MAX_PROBES = 20;
+const DEFAULT_BACKGROUND_URL = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 8000;
+
+function newProbe(domain) {
+  return {
+    domain,
+    paused: false,
+    status: "unknown",
+    availability: null,
+    recentLatencyMs: null,
+    averageLatencyMs: null,
+    checkCount: 0,
+    lastCheckAt: null,
+    resolvedIp: null,
+    resolutionMethods: [],
+    consecutiveFailures: 0,
+    history: [], // last 40 statuses, oldest first
+    lastResult: null,
+  };
+}
+
+function seedProbes() {
+  return PRESETS.map((domain) => newProbe(domain));
+}
+
+function clampBrightness(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 100;
+  return Math.min(200, Math.max(60, Math.round(n)));
+}
+
+function normalizeProbes(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) return seedProbes();
+  const probes = raw.map((p) => ({ ...newProbe(p.domain), ...p, history: Array.isArray(p.history) ? p.history.slice(-40) : [] }));
+  return probes.slice(0, MAX_PROBES);
+}
+
+function normalizeBackground(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { imageUrl: null, sourceUrl: null, brightness: 100, isCustom: false };
+  }
+  return {
+    imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : null,
+    sourceUrl: typeof raw.sourceUrl === "string" ? raw.sourceUrl : null,
+    brightness: clampBrightness(raw.brightness),
+    isCustom: raw.isCustom === true,
+  };
+}
+
+// ---------- KV helpers ----------
+// env.PROBE_KV is a Workers KV namespace. Values are stored as JSON text.
+
+async function loadState(env) {
+  const kv = env.PROBE_KV;
+  let probesRaw = null;
+  let backgroundRaw = null;
+  try {
+    const probesText = await kv.get("probes", "text");
+    if (probesText) probesRaw = JSON.parse(probesText);
+  } catch {
+    probesRaw = null;
+  }
+  try {
+    const backgroundText = await kv.get("background", "text");
+    if (backgroundText) backgroundRaw = JSON.parse(backgroundText);
+  } catch {
+    backgroundRaw = null;
+  }
+  const seeded = probesRaw === null;
+  return {
+    probes: normalizeProbes(probesRaw),
+    background: normalizeBackground(backgroundRaw),
+    seeded,
+  };
+}
+
+async function saveProbes(env, probes) {
+  await env.PROBE_KV.put("probes", JSON.stringify(probes));
+}
+
+async function saveBackground(env, background) {
+  await env.PROBE_KV.put("background", JSON.stringify(background));
+}
+
+// ---------- DNS-over-HTTPS ----------
+
+async function fetchJsonWithTimeout(url, headers, timeoutMs) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { headers, signal: ctrl.signal });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// Query one record type. Google first, Cloudflare as fallback.
+// Returns { status, answers, error, provider } where status is the
+// DNS response code (0 = NOERROR, 3 = NXDOMAIN) or null on channel failure.
+async function queryDnsType(domain, type) {
+  const googleUrl = "https://dns.google/resolve?name=" + encodeURIComponent(domain) + "&type=" + type;
+  const cfUrl = "https://cloudflare-dns.com/dns-query?name=" + encodeURIComponent(domain) + "&type=" + type;
+  let lastError = null;
+  for (const [provider, url, headers] of [
+    ["google", googleUrl, { Accept: "application/dns-json" }],
+    ["cloudflare", cfUrl, { Accept: "application/dns-json" }],
+  ]) {
+    try {
+      const data = await fetchJsonWithTimeout(url, headers, FETCH_TIMEOUT_MS);
+      return {
+        status: typeof data.Status === "number" ? data.Status : null,
+        answers: Array.isArray(data.Answer) ? data.Answer.map((a) => ({ name: a.name, type: a.type, ttl: a.TTL, data: String(a.data) })) : [],
+        error: null,
+        provider,
+      };
+    } catch (err) {
+      lastError = err && err.message ? err.message : String(err);
+    }
+  }
+  return { status: null, answers: [], error: lastError || "DNS query failed", provider: null };
+}
+
+// ---------- HTTP(S) reachability ----------
+
+async function checkHttp(domain) {
+  const started = Date.now();
+  const attempts = [];
+  for (const scheme of ["https", "http"]) {
+    const url = scheme + "://" + domain + "/";
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { method: "GET", redirect: "manual", signal: ctrl.signal });
+      // Drain/ignore body so the connection can close promptly.
+      if (res.body && typeof res.body.cancel === "function") {
+        try { await res.body.cancel(); } catch { /* ignore */ }
+      }
+      clearTimeout(t);
+      return {
+        ok: true,
+        scheme,
+        statusCode: res.status,
+        latencyMs: Date.now() - started,
+        error: null,
+        attempts,
+      };
+    } catch (err) {
+      clearTimeout(t);
+      attempts.push({ scheme, error: err && err.message ? err.message : String(err) });
+    }
+  }
+  return { ok: false, scheme: null, statusCode: null, latencyMs: Date.now() - started, error: attempts.length ? attempts[attempts.length - 1].error : "HTTP check failed", attempts };
+}
+
+// ---------- One probe round ----------
+
+async function probeDomain(domain) {
+  const started = Date.now();
+  const dnsResults = {};
+  await Promise.all(
+    DNS_TYPES.map(async (type) => {
+      dnsResults[type] = await queryDnsType(domain, type);
+    })
+  );
+
+  const methods = [];
+  const targets = [];
+  let anyHit = false;
+  let anyNxdomain = false;
+  let dnsChannelFailed = true; // true only if every type failed at the channel level
+  let anyDnsChannelError = false;
+  for (const type of DNS_TYPES) {
+    const r = dnsResults[type];
+    if (r.error !== null) anyDnsChannelError = true;
+    if (r.error === null) {
+      dnsChannelFailed = false;
+      if (r.status === 3) anyNxdomain = true;
+      if (r.answers.length > 0) {
+        anyHit = true;
+        methods.push(type);
+        for (const a of r.answers) targets.push(a.data);
+      }
+    }
+  }
+
+  const http = await checkHttp(domain);
+  const latencyMs = Date.now() - started;
+
+  // Judgement (same as the Node version; see README):
+  // resolvable means online.
+  //  - any DNS hit => online (degraded only if at least one DNS channel
+  //    failed while another resolved); HTTP(S) reachability is reported
+  //    in the channel details and does not overturn the online verdict.
+  //  - NXDOMAIN / no record in all 7 types => offline.
+  //  - DNS channels failed => fall back to HTTP(S) reachability.
+  let status;
+  let reason;
+  if (anyHit) {
+    status = anyDnsChannelError ? "degraded" : "online";
+    reason = "Resolved via " + methods.join(", ") + (targets.length ? " (" + targets.slice(0, 4).join(", ") + ")" : "") + (http.ok ? "; " + http.scheme.toUpperCase() + " reachable" : "; HTTP(S) unreachable") + (anyDnsChannelError ? "; partial DNS channel failure, degraded" : "");
+  } else if (dnsChannelFailed) {
+    status = http.ok ? "online" : "unknown";
+    reason = http.ok
+      ? "DNS channels failed; online via " + http.scheme.toUpperCase() + " reachability"
+      : "DNS channels failed and HTTP(S) unreachable; cannot confirm";
+  } else if (anyNxdomain || !anyHit) {
+    status = "offline";
+    reason = anyNxdomain ? "NXDOMAIN: no record in A/AAAA/CNAME/MX/NS/TXT/SRV" : "No record in A/AAAA/CNAME/MX/NS/TXT/SRV";
+  } else {
+    status = "unknown";
+    reason = "No conclusive result";
+  }
+
+  const firstIp = (() => {
+    for (const type of ["A", "AAAA"]) {
+      const ans = (dnsResults[type] && dnsResults[type].answers) || [];
+      if (ans.length) return ans[0].data;
+    }
+    return targets.length ? targets[0] : null;
+  })();
+
+  return {
+    domain,
+    status,
+    reason,
+    resolutionMethods: methods,
+    resolvedIp: firstIp,
+    targets: targets.slice(0, 8),
+    latencyMs,
+    checkedAt: new Date().toISOString(),
+    channels: {
+      dns: dnsResults,
+      http: { ok: http.ok, scheme: http.scheme, statusCode: http.statusCode, latencyMs: http.latencyMs, error: http.error, attempts: http.attempts },
+    },
+  };
+}
+
+function applyResult(probe, result) {
+  const previous = probe.status;
+  probe.status = result.status;
+  probe.checkCount += 1;
+  probe.lastCheckAt = result.checkedAt;
+  probe.resolvedIp = result.resolvedIp;
+  probe.resolutionMethods = result.resolutionMethods;
+  probe.lastResult = result;
+  const lat = result.latencyMs;
+  probe.recentLatencyMs = lat;
+  probe.averageLatencyMs = probe.averageLatencyMs === null
+    ? lat
+    : Math.round((probe.averageLatencyMs * (probe.checkCount - 1) + lat) / probe.checkCount);
+  probe.history.push(result.status);
+  if (probe.history.length > 40) probe.history = probe.history.slice(-40);
+  const onlineCount = probe.history.filter((s) => s === "online" || s === "degraded").length;
+  probe.availability = probe.history.length ? Math.round((onlineCount / probe.history.length) * 100) : null;
+  probe.consecutiveFailures = (result.status === "offline" || result.status === "unknown")
+    ? probe.consecutiveFailures + 1
+    : 0;
+  return previous !== result.status ? { domain: probe.domain, from: previous, to: result.status, at: result.checkedAt } : null;
+}
+
+async function runProbeRound(state, domains) {
+  const targets = (domains && domains.length ? domains : state.probes.filter((p) => !p.paused).map((p) => p.domain))
+    .map((d) => state.probes.find((p) => p.domain === d))
+    .filter(Boolean)
+    .filter((p) => !p.paused);
+  const events = [];
+  const results = await Promise.all(targets.map(async (probe) => {
+    const result = await probeDomain(probe.domain);
+    const ev = applyResult(probe, result);
+    if (ev) events.push(ev);
+    return result;
+  }));
+  return { results, events };
+}
+
+function publicProbe(p) {
+  return {
+    domain: p.domain,
+    paused: p.paused,
+    status: p.status,
+    availability: p.availability,
+    recentLatencyMs: p.recentLatencyMs,
+    averageLatencyMs: p.averageLatencyMs,
+    checkCount: p.checkCount,
+    lastCheckAt: p.lastCheckAt,
+    resolvedIp: p.resolvedIp,
+    resolutionMethods: p.resolutionMethods,
+    consecutiveFailures: p.consecutiveFailures,
+    history: p.history,
+    lastResult: p.lastResult,
+  };
+}
+
+function publicProbes(state) {
+  return state.probes.map(publicProbe);
+}
+
+// ---------- Background handling (no Buffer; Uint8Array + atob/btoa) ----------
+
+function imageMimeFromBytes(bytes) {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  // RIFF....WEBP
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  return null;
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function setBackgroundFromUrl(state, urlString) {
+  let url;
+  try {
+    url = new URL(urlString);
+  } catch {
+    throw new Error("Invalid URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only http/https URLs are allowed");
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 15000);
+  let res;
+  try {
+    res = await fetch(url, { redirect: "follow", signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+  if (!res.ok) throw new Error("Image download failed: HTTP " + res.status);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.length > MAX_IMAGE_BYTES) throw new Error("Image is larger than 10MB");
+  // Validate by magic bytes, as in the Node version's primary check.
+  const mime = imageMimeFromBytes(bytes);
+  if (!mime || !["image/jpeg", "image/png", "image/webp"].includes(mime)) throw new Error("Not a JPG/PNG/WebP image");
+  state.background = {
+    imageUrl: "data:" + mime + ";base64," + bytesToBase64(bytes),
+    sourceUrl: urlString,
+    brightness: state.background.brightness,
+    isCustom: true,
+  };
+  return state.background;
+}
+
+function backgroundResponse(state) {
+  const background = state.background;
+  return {
+    imageUrl: background.isCustom ? background.imageUrl : DEFAULT_BACKGROUND_URL,
+    sourceUrl: background.sourceUrl,
+    brightness: background.brightness,
+    isCustom: background.isCustom,
+    defaultUrl: DEFAULT_BACKGROUND_URL,
+  };
+}
+
+// ---------- Request handling ----------
+
+function jsonResponse(obj, statusCode) {
+  return new Response(JSON.stringify(obj), {
+    status: statusCode || 200,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+async function readJsonBody(request) {
+  const text = await request.text();
+  if (!text) return {};
+  if (text.length > 16 * 1024 * 1024) throw new Error("Body too large");
+  return JSON.parse(text);
+}
+
+function normalizeDomain(raw) {
+  if (typeof raw !== "string") return null;
+  let d = raw.trim().toLowerCase();
+  d = d.replace(/^https?:\/\//, "").replace(/^www\./, "");
+  d = d.split("/")[0].split("?")[0].split("#")[0].split(":")[0];
+  if (!d || d.length > 253 || !/^[a-z0-9._-]+$/.test(d) || !d.includes(".")) return null;
+  return d;
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      const url = new URL(request.url);
+      const pathname = url.pathname;
+
+      // Static assets (Workers Static Assets, ASSETS binding). The
+      // frontend is served from ./public and only calls relative /api/*.
+      if (!pathname.startsWith("/api/")) {
+        if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
+          return await env.ASSETS.fetch(request);
+        }
+        return jsonResponse({ error: "Not found" }, 404);
+      }
+
+      if (!env.PROBE_KV) {
+        return jsonResponse({ error: "PROBE_KV binding is not configured" }, 500);
+      }
+
+      const state = await loadState(env);
+      // Persist the seeded defaults on first use so later requests
+      // see the same list even if KV was previously empty.
+      if (state.seeded) await saveProbes(env, state.probes);
+
+      if (pathname === "/api/probes" && request.method === "GET") {
+        return jsonResponse({ probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/probes" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        const rawList = [];
+        if (typeof body.domain === "string") rawList.push(body.domain);
+        if (typeof body.domains === "string") rawList.push(...body.domains.split(/[\s,;]+/));
+        if (Array.isArray(body.domains)) rawList.push(...body.domains);
+        const added = [];
+        const invalid = [];
+        for (const raw of rawList) {
+          const d = normalizeDomain(raw);
+          if (!d) { if (String(raw || "").trim()) invalid.push(String(raw)); continue; }
+          if (state.probes.some((p) => p.domain === d)) continue;
+          if (state.probes.length >= MAX_PROBES) { invalid.push(d + " (limit 20)"); continue; }
+          const p = newProbe(d);
+          state.probes.push(p);
+          added.push(d);
+        }
+        await saveProbes(env, state.probes);
+        return jsonResponse({ added, invalid, probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/probes/remove" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        const d = normalizeDomain(body.domain);
+        state.probes = state.probes.filter((p) => p.domain !== d);
+        await saveProbes(env, state.probes);
+        return jsonResponse({ probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/probes/pause" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        const d = normalizeDomain(body.domain);
+        const p = state.probes.find((x) => x.domain === d);
+        if (p) p.paused = body.paused !== false;
+        await saveProbes(env, state.probes);
+        return jsonResponse({ probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/probes/pause-all" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        for (const p of state.probes) p.paused = body.paused !== false;
+        await saveProbes(env, state.probes);
+        return jsonResponse({ probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/probes/check" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        const domains = body.domain ? [normalizeDomain(body.domain)].filter(Boolean) : null;
+        const { results, events } = await runProbeRound(state, domains);
+        await saveProbes(env, state.probes);
+        return jsonResponse({ results, events, probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/background" && request.method === "GET") {
+        return jsonResponse(backgroundResponse(state));
+      }
+
+      if (pathname === "/api/background" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        if (body.brightness !== undefined) state.background.brightness = clampBrightness(body.brightness);
+        if (typeof body.url === "string" && body.url.trim()) {
+          await setBackgroundFromUrl(state, body.url.trim());
+        } else if (typeof body.dataUrl === "string" && body.dataUrl.trim()) {
+          const m = body.dataUrl.match(/^data:(image\/(jpeg|png));base64,(.+)$/);
+          if (!m) return jsonResponse({ error: "Upload must be a JPG/PNG data URL" }, 400);
+          const bytes = base64ToBytes(m[3]);
+          if (bytes.length > MAX_IMAGE_BYTES) return jsonResponse({ error: "Image is larger than 10MB" }, 400);
+          const mime = imageMimeFromBytes(bytes);
+          if (mime !== "image/jpeg" && mime !== "image/png") return jsonResponse({ error: "Upload must be a real JPG/PNG image" }, 400);
+          state.background = { imageUrl: "data:" + mime + ";base64," + bytesToBase64(bytes), sourceUrl: null, brightness: state.background.brightness, isCustom: true };
+        }
+        await saveBackground(env, state.background);
+        return jsonResponse(backgroundResponse(state));
+      }
+
+      if (pathname === "/api/background/reset" && request.method === "POST") {
+        state.background = { imageUrl: null, sourceUrl: null, brightness: 100, isCustom: false };
+        await saveBackground(env, state.background);
+        return jsonResponse(backgroundResponse(state));
+      }
+
+      return jsonResponse({ error: "Not found" }, 404);
+    } catch (err) {
+      return jsonResponse({ error: err && err.message ? err.message : String(err) }, 500);
+    }
+  },
+};
