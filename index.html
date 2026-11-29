@@ -50,7 +50,10 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 10px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: rgba(255,255,255,.97); backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%); border: 1px solid rgba(255,255,255,.95); box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open { display: block; }
+.bg-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
 .bg-panel.open { display: block; }
 .bg-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
@@ -132,7 +135,26 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 14px 2px; }
       </label>
       <span class="bg-wrap">
         <button id="bgBtn" type="button" aria-expanded="false">自定义背景</button>
-        <div class="glass bg-panel" id="bgPanel" role="dialog" aria-label="自定义背景">
+        </span>
+      <span class="brightness-wrap"><label id="brightnessLabel" for="brightnessSlider">背景亮度</label><input type="range" id="brightnessSlider" min="60" max="200" value="100"><b id="brightnessValue">100%</b></span>
+    </div>
+    <div class="add-row add-section">
+      <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
+      <button class="primary" id="addBtn" type="button">添加探针</button>
+    </div>
+  </section>
+
+  <section id="grid" aria-label="Probes"></section>
+
+  <section class="glass" id="events">
+    <b id="eventsTitle">事件</b>
+    <ul id="eventList"><li data-empty>暂无状态变化。</li></ul>
+  </section>
+  <footer id="footerText">页面打开时轮询。探针列表存储在服务端。</footer>
+</main>
+<div class="bg-overlay" id="bgOverlay"></div>
+<div class="bg-panel" id="bgPanel" role="dialog" aria-label="自定义背景">
+          <h3 id="bgPanelTitle">自定义背景</h3>
           <div class="row">
             <label><span id="uploadLabel">上传图片（JPG/PNG，最大 10MB）</span>
               <input type="file" id="bgFile" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
@@ -151,23 +173,6 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 14px 2px; }
             <button id="bgCloseBtn" type="button">关闭</button>
           </div>
         </div>
-      </span>
-      <span class="brightness-wrap"><label id="brightnessLabel" for="brightnessSlider">背景亮度</label><input type="range" id="brightnessSlider" min="60" max="200" value="100"><b id="brightnessValue">100%</b></span>
-    </div>
-    <div class="add-row add-section">
-      <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
-      <button class="primary" id="addBtn" type="button">添加探针</button>
-    </div>
-  </section>
-
-  <section id="grid" aria-label="Probes"></section>
-
-  <section class="glass" id="events">
-    <b id="eventsTitle">事件</b>
-    <ul id="eventList"><li data-empty>暂无状态变化。</li></ul>
-  </section>
-  <footer id="footerText">页面打开时轮询。探针列表存储在服务端。</footer>
-</main>
 <script>
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
 const DEFAULT_BG = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
@@ -417,9 +422,10 @@ $("pauseAllBtn").addEventListener("click", async () => {
 });
 
 // Background overlay panel: absolute popup, never shifts layout.
-const bgPanel = $("bgPanel"), bgBtn = $("bgBtn");
-function closeBgPanel() { bgPanel.classList.remove("open"); bgBtn.setAttribute("aria-expanded", "false"); }
-bgBtn.addEventListener("click", (e) => { e.stopPropagation(); const open = bgPanel.classList.toggle("open"); bgBtn.setAttribute("aria-expanded", String(open)); });
+const bgPanel = $("bgPanel"), bgBtn = $("bgBtn"), bgOverlay = $("bgOverlay");
+function closeBgPanel() { bgPanel.classList.remove("open"); bgOverlay.classList.remove("open"); bgBtn.setAttribute("aria-expanded", "false"); }
+bgBtn.addEventListener("click", (e) => { e.stopPropagation(); const open = bgPanel.classList.toggle("open"); bgOverlay.classList.toggle("open", open); bgBtn.setAttribute("aria-expanded", String(open)); });
+bgOverlay.addEventListener("click", closeBgPanel);
 $("bgCloseBtn").addEventListener("click", closeBgPanel);
 document.addEventListener("click", (e) => { if (bgPanel.classList.contains("open") && !bgPanel.contains(e.target) && e.target !== bgBtn && !bgBtn.contains(e.target)) closeBgPanel(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBgPanel(); });
@@ -460,6 +466,7 @@ function applyLang() {
   $("checkAllBtn").textContent = t("checkAllNow");
   $("bgBtn").textContent = t("customBg");
   $("bgPanel").setAttribute("aria-label", t("bgPanelLabel"));
+  $("bgPanelTitle").textContent = t("bgPanelLabel");
   $("brightnessLabel").textContent = t("brightness");
   $("uploadLabel").textContent = t("upload");
   $("imageUrlLabel").textContent = t("imageUrl");
