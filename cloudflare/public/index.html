@@ -11,9 +11,9 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; co
 #backdrop { position: fixed; inset: 0; z-index: 0; background: linear-gradient(135deg, #1e293b, #0f172a 60%, #312e81); background-size: cover; background-position: center; }
 #backdrop::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.15); }
 main { position: relative; z-index: 10; max-width: 720px; margin: 0 auto; padding: 16px; }
-.lang-switch { display: flex; gap: 6px; flex: none; margin-left: auto; }
-.lang-switch button { min-height: 36px; padding: 6px 12px; background: rgba(255,255,255,.9); }
-.lang-switch button.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+h1 { color: #fff; margin: 8px 0 12px; font-size: 26px; text-shadow: 0 1px 8px rgba(0,0,0,.4); }
+.header-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.lang-btn { flex: none; min-height: 36px; padding: 6px 14px; background: rgba(255,255,255,.9); }
 .glass { background: rgba(255,255,255,.78); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.6); border-radius: 18px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
 .summary { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; }
 .stat { padding: 14px; text-align: left; }
@@ -95,7 +95,7 @@ footer { color: rgba(255,255,255,.8); font-size: 13px; margin: 14px 2px; }
   .bg-panel { left: 50%; transform: translateX(-50%); }
   .brightness-wrap { flex-basis: 100%; }
   .brightness-wrap input[type="range"] { flex: 1; width: auto; }
-  .lang-switch { margin-left: 0; }
+  h1 { font-size: 22px; }
   .round-info { margin-left: 0; width: 100%; }
 }
 </style>
@@ -103,6 +103,7 @@ footer { color: rgba(255,255,255,.8); font-size: 13px; margin: 14px 2px; }
 <body>
 <div id="backdrop" aria-hidden="true"></div>
 <main>
+  <div class="header-row"><h1 id="pageTitle">域名探针监控</h1><button id="langToggle" type="button" class="lang-btn">English</button></div>
   <section class="summary" aria-label="Summary">
     <div class="glass stat"><div class="label" id="totalLabel">服务器总数</div><div class="num"><span class="dot blue"></span><span id="statTotal">0</span></div></div>
     <div class="glass stat"><div class="label" id="onlineLabel">在线服务器</div><div class="num"><span class="dot green"></span><span id="statOnline">0</span></div></div>
@@ -146,7 +147,6 @@ footer { color: rgba(255,255,255,.8); font-size: 13px; margin: 14px 2px; }
         </div>
       </span>
       <span class="brightness-wrap"><label id="brightnessLabel" for="brightnessSlider">背景亮度</label><input type="range" id="brightnessSlider" min="60" max="200" value="100"><b id="brightnessValue">100%</b></span>
-      <span class="lang-switch" role="group" aria-label="Language / 语言"><button id="langZh" type="button" class="active">中文</button><button id="langEn" type="button">English</button></span>
     </div>
     <div class="add-row add-section">
       <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
@@ -439,6 +439,8 @@ $("bgResetBtn").addEventListener("click", async () => { applyBackground(await ap
 function applyLang() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   document.title = t("title");
+  $("pageTitle").textContent = t("title");
+  $("langToggle").textContent = lang === "zh" ? "English" : "中文";
   $("totalLabel").textContent = t("total"); $("onlineLabel").textContent = t("online"); $("offlineLabel").textContent = t("offline");
   $("domainInput").placeholder = t("addPlaceholder");
   $("addBtn").textContent = t("addProbe");
@@ -457,8 +459,6 @@ function applyLang() {
   $("eventsTitle").textContent = t("events");
   const empty = $("eventList").querySelector("[data-empty]"); if (empty) empty.textContent = t("noEvents");
   $("footerText").textContent = t("footer");
-  $("langZh").classList.toggle("active", lang === "zh");
-  $("langEn").classList.toggle("active", lang === "en");
   render(); updateStatusBar();
 }
 function setLang(next) {
@@ -467,8 +467,7 @@ function setLang(next) {
   try { localStorage.setItem("probe-lang", lang); } catch (e) {}
   applyLang();
 }
-$("langZh").addEventListener("click", () => setLang("zh"));
-$("langEn").addEventListener("click", () => setLang("en"));
+$("langToggle").addEventListener("click", () => setLang(lang === "zh" ? "en" : "zh"));
 
 applyLang();
 setInterval(updateStatusBar, 1000);
