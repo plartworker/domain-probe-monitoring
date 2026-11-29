@@ -1,0 +1,27 @@
+# Domain Probe Monitoring
+
+Domain Probe Monitoring monitors up to 20 domains server-side. It checks DNS (A, AAAA, CNAME, MX, NS, TXT, SRV) via DoH plus HTTPS/HTTP; any DNS hit means online, with the resolution method labeled. Cards show status, availability, latency, and history. Backgrounds and responsive layouts are supported.
+
+## Run
+
+```sh
+node server.js
+```
+
+Open http://localhost:3000 (set `PORT` to use another port). Requires Node.js 18 or later. No npm dependencies and no build step: `server.js` serves the single `index.html` frontend and the JSON API.
+
+## Features
+
+- Preset probes: doc.hidns.vip, google.com, github.com, cloudflare.com, baidu.com. Add single or batch domains (comma/newline separated), up to 20 probes.
+- Per-probe pause, resume, delete, and immediate check, plus pause-all and check-now-all. The probe list persists server-side in `data/probes.json` (gitignored).
+- Polling every 30 seconds by default, adjustable from 10 seconds to 5 minutes.
+- Per-card availability, recent/average latency, check count, last check time, resolved IP, consecutive failures, last-40 history bars, per-channel details, and a status-change event stream.
+- Custom background: upload JPG/PNG (max 10 MB) or set one from an http/https image URL (JPG/PNG/WebP, max 10 MB, fetched and validated server-side). Brightness slider 60%–200% (default 100%), restore-default button, overlay popup panel. Responsive on desktop, phone, tablet, and iPad.
+
+## Judgement rule
+
+For each domain, DNS record types A, AAAA, CNAME, MX, NS, TXT, and SRV are queried in parallel via DNS-over-HTTPS (Google, with Cloudflare as fallback), and HTTPS is checked directly, falling back to HTTP. Any DNS hit in any of the seven types means online, and the card names the resolution method(s) and resolved address/target. NXDOMAIN, or no record in all seven types, means offline. If the DNS channels themselves fail, HTTPS/HTTP reachability is used as the fallback. Degraded means the domain resolved by DNS but at least one DNS channel failed. Unknown means the probe could not be confirmed. HTTP(S) reachability is shown in the channel details and does not overturn an online verdict under the resolvable-means-online rule.
+
+## Note
+
+This is a standalone reimplementation, not an export of the hosted Muse artifact. The default background loads from the remote URL https://heixmi.com/wp-content/uploads/2025/06/19.jpg, with a dark gradient fallback; no image file is included in this repository.
