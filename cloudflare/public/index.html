@@ -11,30 +11,36 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; co
 #backdrop { position: fixed; inset: 0; z-index: 0; background: linear-gradient(135deg, #1e293b, #0f172a 60%, #312e81); background-size: cover; background-position: center; }
 #backdrop::after { content: ""; position: absolute; inset: 0; background: rgba(0,0,0,.15); }
 main { position: relative; z-index: 10; max-width: 720px; margin: 0 auto; padding: 16px; }
-h1 { color: #fff; margin: 8px 0 4px; font-size: 26px; text-shadow: 0 1px 8px rgba(0,0,0,.4); }
-.header-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.lang-switch { display: flex; gap: 6px; flex: none; margin-top: 8px; }
-.lang-switch button { min-height: 36px; padding: 6px 12px; background: rgba(255,255,255,.85); }
-.lang-switch button.active { background: #059669; color: #fff; border-color: #059669; }
-.subtitle { color: rgba(255,255,255,.85); margin: 0 0 16px; }
+.lang-switch { display: flex; gap: 6px; flex: none; margin-left: auto; }
+.lang-switch button { min-height: 36px; padding: 6px 12px; background: rgba(255,255,255,.9); }
+.lang-switch button.active { background: #2563eb; color: #fff; border-color: #2563eb; }
 .glass { background: rgba(255,255,255,.78); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.6); border-radius: 18px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
 .summary { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; }
 .stat { padding: 14px; text-align: left; }
 .stat.offline { border: 2px solid #ef4444; }
-.stat .label { font-size: 13px; color: #4b5563; display: flex; align-items: center; gap: 6px; }
+.stat .label { font-size: 13px; color: #4b5563; margin-bottom: 4px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 .dot.blue { background: #3b82f6; } .dot.green { background: #22c55e; } .dot.red { background: #ef4444; }
 .dot.amber { background: #f59e0b; } .dot.grey { background: #9ca3af; }
-.stat .num { font-size: 30px; font-weight: 800; line-height: 1.2; }
-.statusbar { padding: 10px 14px; margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 12px; font-size: 14px; align-items: center; }
+.stat .num { font-size: 30px; font-weight: 800; line-height: 1.2; display: flex; align-items: center; gap: 8px; }
+.stat .num .dot { width: 12px; height: 12px; }
+.statusbar { padding: 10px 14px; margin-bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 14px; align-items: center; }
+.statusbar .dot { width: 9px; height: 9px; }
 .toolbar { padding: 14px; margin-bottom: 12px; }
 .toolbar-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.toolbar select { width: auto; min-height: 44px; }
+.interval-label { display: flex; align-items: center; gap: 6px; }
+.brightness-wrap { display: flex; align-items: center; gap: 8px; flex: none; }
+.brightness-wrap input[type="range"] { width: 150px; min-height: 36px; }
+.brightness-wrap b { font-size: 13px; min-width: 42px; }
+.add-section { margin-top: 12px; }
+.add-section button { flex: none; }
 input, select, textarea, button { font: inherit; min-height: 44px; }
 input[type="text"], textarea, select { border: 1px solid #d1d5db; border-radius: 12px; padding: 10px 12px; background: #fff; width: 100%; }
-input[type="range"] { min-height: 44px; width: 100%; accent-color: #059669; }
+input[type="range"] { min-height: 44px; width: 100%; accent-color: #2563eb; }
 button { border: 1px solid #d1d5db; border-radius: 999px; padding: 10px 16px; background: #fff; cursor: pointer; }
-button.primary { background: #059669; color: #fff; border-color: #059669; }
-button.danger { color: #b91c1c; }
+button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+button.danger { color: #b91c1c; background: #fee2e2; border-color: #fecaca; margin-left: auto; }
 label { font-size: 14px; }
 .add-row { display: flex; gap: 10px; }
 .add-row input { flex: 1; min-width: 0; }
@@ -46,7 +52,15 @@ label { font-size: 14px; }
 .hint { font-size: 13px; color: #6b7280; word-break: break-all; }
 #grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
 .card { padding: 16px; word-break: break-word; overflow-wrap: anywhere; }
-.card h2 { margin: 0 0 6px; font-size: 19px; word-break: break-all; }
+.card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.card-head .dot { width: 11px; height: 11px; }
+.card h2 { margin: 0; font-size: 19px; word-break: break-all; }
+.round-info { font-size: 13px; color: #6b7280; margin-left: auto; white-space: nowrap; }
+.reason { font-size: 14px; color: #374151; line-height: 1.6; margin-bottom: 6px; }
+.ip-line { font-size: 13px; color: #4b5563; line-height: 1.6; margin-bottom: 6px; word-break: break-all; }
+.methods-row { margin-bottom: 4px; }
+.methods-label { font-size: 13px; color: #4b5563; margin-right: 6px; }
+.meta-line { font-size: 14px; color: #4b5563; margin-top: 8px; }
 .badge { display: inline-block; border-radius: 999px; padding: 4px 10px; font-size: 13px; font-weight: 700; }
 .badge.online { background: #dcfce7; color: #166534; }
 .badge.degraded { background: #fef3c7; color: #92400e; }
@@ -55,11 +69,10 @@ label { font-size: 14px; }
 .method { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 12px; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; margin: 2px 4px 2px 0; }
 .meta { font-size: 14px; color: #4b5563; line-height: 1.7; }
 .history { display: flex; gap: 3px; margin-top: 10px; flex-wrap: wrap; }
-.history span { width: 10px; height: 22px; border-radius: 3px; background: #d1d5db; }
+.history span { flex: 1 1 0; min-width: 4px; height: 24px; border-radius: 3px; background: #d1d5db; }
 .history span.online { background: #22c55e; } .history span.degraded { background: #f59e0b; }
 .history span.offline { background: #ef4444; } .history span.unknown { background: #9ca3af; }
-.card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-.card-actions button { width: 100%; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 details { margin-top: 10px; font-size: 13px; }
 details pre { white-space: pre-wrap; word-break: break-all; background: rgba(255,255,255,.7); border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; }
 #events { padding: 14px; margin-top: 12px; }
@@ -80,36 +93,29 @@ footer { color: rgba(255,255,255,.8); font-size: 13px; margin: 14px 2px; }
   .stat { padding: 10px; }
   .stat .num { font-size: 24px; }
   .bg-panel { left: 50%; transform: translateX(-50%); }
-  input[type="range"] { width: 100%; }
-  .card-actions { grid-template-columns: 1fr 1fr; }
+  .brightness-wrap { flex-basis: 100%; }
+  .brightness-wrap input[type="range"] { flex: 1; width: auto; }
+  .lang-switch { margin-left: 0; }
+  .round-info { margin-left: 0; width: 100%; }
 }
 </style>
 </head>
 <body>
 <div id="backdrop" aria-hidden="true"></div>
 <main>
-  <div class="header-row"><h1 id="pageTitle">域名探针监控</h1><div class="lang-switch" role="group" aria-label="Language / 语言"><button id="langZh" type="button" class="active">中文</button><button id="langEn" type="button">English</button></div></div>
-  <p class="subtitle" id="subtitle">服务端探针：通过 DNS-over-HTTPS 查询 DNS（A、AAAA、CNAME、MX、NS、TXT、SRV）并检测 HTTPS/HTTP 可达性。任何 DNS 命中即视为在线。</p>
-
   <section class="summary" aria-label="Summary">
-    <div class="glass stat"><div class="label"><span class="dot blue"></span><span id="totalLabel">服务器总数</span></div><div class="num" id="statTotal">0</div></div>
-    <div class="glass stat"><div class="label"><span class="dot green"></span><span id="onlineLabel">在线服务器</span></div><div class="num" id="statOnline">0</div></div>
-    <div class="glass stat offline"><div class="label"><span class="dot red"></span><span id="offlineLabel">离线服务器</span></div><div class="num" id="statOffline">0</div></div>
+    <div class="glass stat"><div class="label" id="totalLabel">服务器总数</div><div class="num"><span class="dot blue"></span><span id="statTotal">0</span></div></div>
+    <div class="glass stat"><div class="label" id="onlineLabel">在线服务器</div><div class="num"><span class="dot green"></span><span id="statOnline">0</span></div></div>
+    <div class="glass stat offline"><div class="label" id="offlineLabel">离线服务器</div><div class="num"><span class="dot red"></span><span id="statOffline">0</span></div></div>
   </section>
 
-  <div class="glass statusbar">
-    <span><span class="dot amber"></span> <span id="degradedLabel">降级</span>: <b id="statDegraded">0</b></span>
-    <span><span class="dot grey"></span> <span id="unknownLabel">未知</span>: <b id="statUnknown">0</b></span>
-    <span id="lastRound">上轮：—</span>
-  </div>
+  <div class="glass statusbar"><span class="dot blue"></span><span id="statusText">服务端探针运行中 · 下一轮 — · 上一轮 — · 降级 0 · 未知 0</span></div>
 
   <section class="glass toolbar">
     <div class="toolbar-row">
-      <div class="add-row" style="flex:1;min-width:220px">
-        <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
-        <button class="primary" id="addBtn" type="button">添加</button>
-      </div>
-      <label><span id="intervalLabel">间隔</span>
+      <button class="primary" id="checkAllBtn" type="button">立即巡检</button>
+      <button id="pauseAllBtn" type="button">全部暂停</button>
+      <label class="interval-label"><span id="intervalLabel">巡检间隔</span>
         <select id="intervalSelect">
           <option value="10000" id="opt10">10 秒</option>
           <option value="30000" id="opt30" selected>30 秒</option>
@@ -117,16 +123,9 @@ footer { color: rgba(255,255,255,.8); font-size: 13px; margin: 14px 2px; }
           <option value="300000" id="opt300">5 分钟</option>
         </select>
       </label>
-      <button id="pauseAllBtn" type="button">全部暂停</button>
-      <button class="primary" id="checkAllBtn" type="button">立即检测</button>
       <span class="bg-wrap">
         <button id="bgBtn" type="button" aria-expanded="false">自定义背景</button>
         <div class="glass bg-panel" id="bgPanel" role="dialog" aria-label="自定义背景">
-          <div class="row">
-            <label><span id="brightnessLabel">背景亮度</span>: <b id="brightnessValue">100%</b>
-              <input type="range" id="brightnessSlider" min="60" max="200" value="100">
-            </label>
-          </div>
           <div class="row">
             <label><span id="uploadLabel">上传图片（JPG/PNG，最大 10MB）</span>
               <input type="file" id="bgFile" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
@@ -146,8 +145,13 @@ footer { color: rgba(255,255,255,.8); font-size: 13px; margin: 14px 2px; }
           </div>
         </div>
       </span>
+      <span class="brightness-wrap"><label id="brightnessLabel" for="brightnessSlider">背景亮度</label><input type="range" id="brightnessSlider" min="60" max="200" value="100"><b id="brightnessValue">100%</b></span>
+      <span class="lang-switch" role="group" aria-label="Language / 语言"><button id="langZh" type="button" class="active">中文</button><button id="langEn" type="button">English</button></span>
     </div>
-    <p class="hint" id="toolbarHint">检测的 DNS 类型：A、AAAA、CNAME、MX、NS、TXT、SRV。能解析即在线；降级指 DNS 已解析但某个 DNS 通道失败。</p>
+    <div class="add-row add-section">
+      <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
+      <button class="primary" id="addBtn" type="button">添加探针</button>
+    </div>
   </section>
 
   <section id="grid" aria-label="Probes"></section>
@@ -165,6 +169,8 @@ let probes = [];
 let prevStatus = {};
 let pollTimer = null;
 let allPaused = false;
+let lastRoundAt = null;
+let lastCounts = { degraded: 0, unknown: 0 };
 
 const I18N = {
   zh: {
@@ -172,7 +178,7 @@ const I18N = {
     subtitle: "服务端探针：通过 DNS-over-HTTPS 查询 DNS（A、AAAA、CNAME、MX、NS、TXT、SRV）并检测 HTTPS/HTTP 可达性。任何 DNS 命中即视为在线。",
     total: "服务器总数", online: "在线服务器", offline: "离线服务器", degraded: "降级", unknown: "未知",
     lastRound: "上轮：", addPlaceholder: "添加域名，如 example.com（批量用逗号/换行分隔）",
-    add: "添加", interval: "间隔", opt10: "10 秒", opt30: "30 秒", opt60: "1 分钟", opt300: "5 分钟",
+    add: "添加", interval: "巡检间隔", opt10: "10 秒", opt30: "30 秒", opt60: "1 分钟", opt300: "5 分钟",
     pauseAll: "全部暂停", resumeAll: "全部恢复", checkNow: "立即检测", customBg: "自定义背景",
     brightness: "背景亮度", upload: "上传图片（JPG/PNG，最大 10MB）",
     imageUrl: "图片链接（http/https，JPG/PNG/WebP，最大 10MB）", setFromLink: "从链接设置",
@@ -184,14 +190,19 @@ const I18N = {
     checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", consecutiveFailures: "连续失败",
     channelDetails: "通道详情", pause: "暂停", resume: "恢复", del: "删除",
     confirmDelete: "删除 ", couldNotAdd: "无法添加：", imageTooBig: "图片超过 10MB",
-    bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景"
+    bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景",
+    checkAllNow: "立即巡检", addProbe: "添加探针", pollInterval: "巡检间隔",
+    running: "服务端探针运行中", nextRound: "下一轮", sec: "秒", lastRoundShort: "上一轮",
+    record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址",
+    noProbeYet: "暂无检测结果", thisRound: "本轮", checkedTimes: "已检 {n} 次",
+    allPausedStatus: "已全部暂停", methodsLabel: "解析方式", ttlLabel: "TTL",
   },
   en: {
     title: "Domain Probe Monitoring",
     subtitle: "Server-side probes: DNS (A, AAAA, CNAME, MX, NS, TXT, SRV) via DNS-over-HTTPS plus HTTPS/HTTP reachability. Any DNS hit means online.",
     total: "Total servers", online: "Online servers", offline: "Offline servers", degraded: "Degraded", unknown: "Unknown",
     lastRound: "Last round: ", addPlaceholder: "Add domain, e.g. example.com (comma/newline separated for batch)",
-    add: "Add", interval: "Interval", opt10: "10 seconds", opt30: "30 seconds", opt60: "1 minute", opt300: "5 minutes",
+    add: "Add", interval: "Poll interval", opt10: "10 seconds", opt30: "30 seconds", opt60: "1 minute", opt300: "5 minutes",
     pauseAll: "Pause all", resumeAll: "Resume all", checkNow: "Check now", customBg: "Custom background",
     brightness: "Background brightness", upload: "Upload image (JPG/PNG, max 10MB)",
     imageUrl: "Image URL (http/https, JPG/PNG/WebP, max 10MB)", setFromLink: "Set from link",
@@ -203,7 +214,12 @@ const I18N = {
     checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", consecutiveFailures: "Consecutive failures",
     channelDetails: "Channel details", pause: "Pause", resume: "Resume", del: "Delete",
     confirmDelete: "Delete ", couldNotAdd: "Could not add: ", imageTooBig: "Image is larger than 10MB",
-    bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background"
+    bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background",
+    checkAllNow: "Check all now", addProbe: "Add probe", pollInterval: "Poll interval",
+    running: "Server probes running", nextRound: "Next round", sec: "s", lastRoundShort: "Last round",
+    record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)",
+    noProbeYet: "No probe result yet", thisRound: "This round", checkedTimes: "Checked {n} times",
+    allPausedStatus: "All paused", methodsLabel: "Resolution methods", ttlLabel: "TTL",
   }
 };
 let lang = "zh";
@@ -232,6 +248,53 @@ const $ = (id) => document.getElementById(id);
 
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function statusLabel(s) { return { online: t("statusOnline"), degraded: t("statusDegraded"), offline: t("statusOffline"), unknown: t("statusUnknown") }[s] || s; }
+function statusDot(s) { return { online: "green", degraded: "amber", offline: "red", unknown: "grey" }[s] || "grey"; }
+function fmtTime(iso) { const d = new Date(iso); if (isNaN(d)) return "—"; const p = (n) => String(n).padStart(2, "0"); return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()); }
+function updateStatusBar() {
+  const el = $("statusText"); if (!el) return;
+  let secs = "—", last = "—";
+  if (lastRoundAt) {
+    last = fmtTime(lastRoundAt);
+    const remain = Math.ceil((lastRoundAt.getTime() + Number($("intervalSelect").value) - Date.now()) / 1000);
+    secs = String(Math.max(0, remain));
+  }
+  const head = allPaused ? t("allPausedStatus") : t("running");
+  el.textContent = head + " · " + t("nextRound") + " " + secs + " " + t("sec") + " · " + t("lastRoundShort") + " " + last + " · " + t("degraded") + " " + lastCounts.degraded + " · " + t("unknown") + " " + lastCounts.unknown;
+}
+function dnsIpInfo(p) {
+  const dns = (p.lastResult && p.lastResult.channels && p.lastResult.channels.dns) || {};
+  const ips = []; let ttl = null;
+  for (const type of ["A", "AAAA"]) {
+    const ans = (dns[type] && dns[type].answers) || [];
+    for (const a of ans) { if (!ips.includes(a.data)) ips.push(a.data); if (ttl === null && a.ttl != null) ttl = a.ttl; }
+  }
+  return { ips, ttl };
+}
+function cardLines(p) {
+  const r = p.lastResult;
+  if (!r) return { reason: esc(t("noProbeYet")), ipLine: "", methods: "" };
+  const methods = p.resolutionMethods || [];
+  let reason;
+  if ((p.status === "online" || p.status === "degraded") && methods.length) {
+    const targets = r.targets || [];
+    const names = methods.map((m) => esc(m) + " " + t("record")).join(" / ");
+    let resolved = "";
+    if (targets.length > 1) resolved = t("resolvedTo") + " " + esc(targets[0]) + " " + t("etcAddresses").replace("{n}", String(targets.length));
+    else if (targets.length === 1) resolved = t("resolvedTo") + " " + esc(targets[0]);
+    reason = esc(t("resolvable")) + "（" + names + "）：" + resolved;
+  } else {
+    reason = esc(translateReason(r.reason || ""));
+  }
+  let ipLine = "";
+  const info = dnsIpInfo(p);
+  if (info.ips.length) {
+    const shown = info.ips.slice(0, 3).join(", ");
+    const extra = info.ips.length > 3 ? " " + t("etcAddresses").replace("{n}", String(info.ips.length)) : "";
+    ipLine = esc(t("resolvedIp")) + ": " + esc(shown) + esc(extra) + (info.ttl !== null ? " · " + t("ttlLabel") + " " + info.ttl + "s" : "");
+  }
+  const methodsHtml = methods.length ? '<span class="methods-label">' + esc(t("methodsLabel")) + '</span>' + methods.map((m) => '<span class="method">' + esc(m) + " " + esc(t("record")) + "</span>").join("") : "";
+  return { reason, ipLine, methods: methodsHtml };
+}
 
 async function api(path, opts) {
   const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
@@ -257,30 +320,31 @@ function render() {
   let total = probes.length, online = 0, offline = 0, degraded = 0, unknown = 0;
   probes.forEach((p) => { if (p.status === "online") online++; else if (p.status === "offline") offline++; else if (p.status === "degraded") degraded++; else unknown++; });
   $("statTotal").textContent = total; $("statOnline").textContent = online;
-  $("statOffline").textContent = offline; $("statDegraded").textContent = degraded; $("statUnknown").textContent = unknown;
+  $("statOffline").textContent = offline;
+  lastCounts = { degraded, unknown };
+  updateStatusBar();
 
   const grid = $("grid");
   grid.innerHTML = "";
   probes.forEach((p) => {
     const card = document.createElement("article");
     card.className = "glass card";
-    const methods = (p.resolutionMethods || []).map((m) => '<span class="method">' + esc(m) + '</span>').join("");
-    const reason = p.lastResult ? esc(translateReason(p.lastResult.reason || "")) : "";
+    const lines = cardLines(p);
     const hist = (p.history || []).map((s) => '<span class="' + esc(s) + '" title="' + esc(s) + '"></span>').join("");
     const channels = p.lastResult ? JSON.stringify(p.lastResult.channels, null, 2) : "No probe yet.";
+    const roundInfo = p.lastCheckAt ? fmtTime(p.lastCheckAt) + " · " + t("thisRound") + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") : "—";
     card.innerHTML =
-      "<h2>" + esc(p.domain) + "</h2>" +
-      '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + "</span> " + methods +
-      '<div class="meta">' + t("availability") + ": " + (p.availability == null ? "—" : p.availability + "%") +
-      " &middot; " + t("recentLatency") + ": " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") +
-      " &middot; " + t("average") + ": " + (p.averageLatencyMs == null ? "—" : p.averageLatencyMs + " ms") +
-      "<br>" + t("checks") + ": " + p.checkCount + " &middot; " + t("lastCheck") + ": " + esc(p.lastCheckAt || "—") +
-      " &middot; " + t("resolvedIp") + ": " + esc(p.resolvedIp || "—") +
-      " &middot; " + t("consecutiveFailures") + ": " + p.consecutiveFailures +
-      (reason ? "<br>" + reason : "") + "</div>" +
+      '<div class="card-head"><span class="dot ' + statusDot(p.status) + '"></span><h2>' + esc(p.domain) + "</h2>" +
+      '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + '</span><span class="round-info">' + esc(roundInfo) + "</span></div>" +
+      '<div class="reason">' + lines.reason + "</div>" +
+      (lines.ipLine ? '<div class="ip-line">' + lines.ipLine + "</div>" : "") +
+      (lines.methods ? '<div class="methods-row">' + lines.methods + "</div>" : "") +
       '<div class="history" aria-label="Last 40 checks">' + hist + "</div>" +
+      '<div class="meta-line">' + t("availability") + " " + (p.availability == null ? "—" : p.availability + "%") +
+      " &middot; " + t("average") + " " + (p.averageLatencyMs == null ? "—" : p.averageLatencyMs + " ms") +
+      " &middot; " + t("checkedTimes").replace("{n}", String(p.checkCount)) + "</div>" +
       '<div class="card-actions">' +
-      '<button type="button" data-act="check">' + t("checkNow") + '</button>' +
+      '<button type="button" class="primary" data-act="check">' + t("checkNow") + '</button>' +
       '<button type="button" data-act="details">' + t("channelDetails") + '</button>' +
       '<button type="button" data-act="pause">' + (p.paused ? t("resume") : t("pause")) + "</button>" +
       '<button type="button" class="danger" data-act="delete">' + t("del") + '</button>' +
@@ -303,7 +367,7 @@ function recordEvents(list) {
     li.textContent = new Date(ev.at).toLocaleString() + ": " + ev.domain + " " + statusLabel(ev.from) + " → " + statusLabel(ev.to);
     el.prepend(li);
   });
-  $("lastRound").textContent = t("lastRound") + new Date().toLocaleString();
+  lastRoundAt = new Date(); updateStatusBar();
 }
 
 async function refresh() {
@@ -314,7 +378,10 @@ async function refresh() {
   data.probes.forEach((p) => {
     if (prevStatus[p.domain] && prevStatus[p.domain] !== p.status) events.push({ domain: p.domain, from: prevStatus[p.domain], to: p.status, at: p.lastCheckAt || new Date().toISOString() });
   });
-  prevStatus = next; probes = data.probes; render(); recordEvents(events);
+  prevStatus = next; probes = data.probes;
+  const times = data.probes.map((p) => p.lastCheckAt ? new Date(p.lastCheckAt).getTime() : 0).filter(Boolean);
+  if (times.length) lastRoundAt = new Date(Math.max.apply(null, times));
+  render(); recordEvents(events);
 }
 
 async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ domain }) }); recordEvents(d.events || []); await refresh(); }
@@ -372,17 +439,13 @@ $("bgResetBtn").addEventListener("click", async () => { applyBackground(await ap
 function applyLang() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   document.title = t("title");
-  $("pageTitle").textContent = t("title");
-  $("subtitle").textContent = t("subtitle");
   $("totalLabel").textContent = t("total"); $("onlineLabel").textContent = t("online"); $("offlineLabel").textContent = t("offline");
-  $("degradedLabel").textContent = t("degraded"); $("unknownLabel").textContent = t("unknown");
-  $("lastRound").textContent = t("lastRound") + "—";
   $("domainInput").placeholder = t("addPlaceholder");
-  $("addBtn").textContent = t("add");
-  $("intervalLabel").textContent = t("interval");
+  $("addBtn").textContent = t("addProbe");
+  $("intervalLabel").textContent = t("pollInterval");
   $("opt10").textContent = t("opt10"); $("opt30").textContent = t("opt30"); $("opt60").textContent = t("opt60"); $("opt300").textContent = t("opt300");
   $("pauseAllBtn").textContent = allPaused ? t("resumeAll") : t("pauseAll");
-  $("checkAllBtn").textContent = t("checkNow");
+  $("checkAllBtn").textContent = t("checkAllNow");
   $("bgBtn").textContent = t("customBg");
   $("bgPanel").setAttribute("aria-label", t("bgPanelLabel"));
   $("brightnessLabel").textContent = t("brightness");
@@ -391,13 +454,12 @@ function applyLang() {
   $("bgUrlBtn").textContent = t("setFromLink");
   $("bgResetBtn").textContent = t("restoreBg");
   $("bgCloseBtn").textContent = t("close");
-  $("toolbarHint").textContent = t("hint");
   $("eventsTitle").textContent = t("events");
   const empty = $("eventList").querySelector("[data-empty]"); if (empty) empty.textContent = t("noEvents");
   $("footerText").textContent = t("footer");
   $("langZh").classList.toggle("active", lang === "zh");
   $("langEn").classList.toggle("active", lang === "en");
-  render();
+  render(); updateStatusBar();
 }
 function setLang(next) {
   if (next !== "zh" && next !== "en") return;
@@ -409,6 +471,7 @@ $("langZh").addEventListener("click", () => setLang("zh"));
 $("langEn").addEventListener("click", () => setLang("en"));
 
 applyLang();
+setInterval(updateStatusBar, 1000);
 loadBackground().then(async () => { await refresh(); await checkAll(); startPolling(); });
 </script>
 </body>
