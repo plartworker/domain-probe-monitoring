@@ -863,16 +863,16 @@ async function checkAll(force, noPrompt) { await runCheck(force, noPrompt); awai
 // one instead of piling up overlapping requests.
 let pollRunning = false;
 async function pollTick() {
+  // The round trigger fires on EVERY tick, even while a data
+  // refresh is still in flight: if it shared the guard below, a
+  // slow or hung refresh would also stop all triggers, leaving
+  // rounds to the 1-minute Cron only — 60s rounds with the
+  // countdown sitting at 0. The server claim serializes triggers,
+  // so firing unconditionally is safe.
+  runCheck(false, true).catch(() => {});
   if (pollRunning) return;
   pollRunning = true;
   try {
-    // Trigger the round WITHOUT waiting for it: a round takes
-    // seconds (the slowest probe sets the pace — measured ~12s),
-    // and the data refresh below must not wait for it, or the page
-    // shows stale data for a whole round and a hung request would
-    // freeze updates outright. The server claim serializes
-    // overlapping triggers, so firing every 2s is safe.
-    runCheck(false, true).catch(() => {});
     await refresh();
   } catch (e) {}
   finally {
