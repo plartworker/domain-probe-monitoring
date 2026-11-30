@@ -677,7 +677,7 @@ async function loadBackground() {
 function render() {
   let total = probes.length, online = 0, offline = 0, degraded = 0, unknown = 0;
   probes.forEach((p) => { if (p.status === "online") online++; else if (p.status === "offline") offline++; else if (p.status === "degraded") degraded++; else unknown++; });
-  $("statTotal").textContent = total; $("statOnline").textContent = online;
+  $("statTotal").textContent = total; $("statOnline").textContent = online + degraded;
   $("statOffline").textContent = offline;
   lastCounts = { degraded, unknown };
   updateStatusBar();

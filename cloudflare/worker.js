@@ -1001,7 +1001,7 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 '  var RANK = { online: 0, degraded: 1, unknown: 2, offline: 3 };\n' +
 '  probes = probes.map(function (p, i) { return { p: p, i: i }; }).sort(function (a, b) { var ra = RANK[a.p.status] == null ? 2 : RANK[a.p.status]; var rb = RANK[b.p.status] == null ? 2 : RANK[b.p.status]; return (ra - rb) || (a.i - b.i); }).map(function (x) { return x.p; });\n' +
 '  var total = probes.length, online = 0, offline = 0;\n' +
-'  probes.forEach(function (p) { if (p.status === "online") online++; else if (p.status === "offline") offline++; });\n' +
+'  probes.forEach(function (p) { if (p.status === "online" || p.status === "degraded") online++; else if (p.status === "offline") offline++; });\n' +
 '  document.getElementById("statTotal").textContent = total;\n' +
 '  document.getElementById("statOnline").textContent = online;\n' +
 '  document.getElementById("statOffline").textContent = offline;\n' +
