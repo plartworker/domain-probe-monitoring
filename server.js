@@ -6,6 +6,8 @@
 // the described behaviour. See README.md.
 
 const http = require("http");
+const net = require("net");
+const tls = require("tls");
 const fs = require("fs");
 const path = require("path");
 
@@ -17,11 +19,36 @@ const BACKGROUND_FILE = path.join(DATA_DIR, "background.json");
 const DAILY_COUNT_FILE = path.join(DATA_DIR, "daily-count.json");
 
 const PRESETS = ["doc.hidns.vip", "google.com", "github.com", "cloudflare.com", "baidu.com"];
-const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
+// Layered judgement (see dominpro.md design): DNS -> TCP -> TLS -> HTTP,
+// short-circuiting at the first failed stage. The DNS stage queries only
+// A/AAAA/CNAME: a domain with nothing but NS records fails DNS here.
+const DNS_TYPES = ["A", "AAAA", "CNAME"];
 const MAX_PROBES = 20;
 const DEFAULT_BACKGROUND_URL = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
+const TCP_TIMEOUT_MS = 3000;
+const TLS_TIMEOUT_MS = 5000;
+const HTTP_ALLOWED_STATUSES = [200, 301, 302];
+// Latency bands per stage (warning / critical upper bounds, ms).
+const LATENCY_BANDS = {
+  dnsMs: [100, 500],
+  tcpMs: [150, 600],
+  tlsMs: [200, 800],
+  ttfbMs: [400, 1200],
+};
+
+function stageLatencyLevel(timings) {
+  let level = "none";
+  for (const key of ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"]) {
+    const ms = timings && timings[key];
+    if (typeof ms !== "number") continue;
+    const band = LATENCY_BANDS[key];
+    if (ms > band[1]) return "critical";
+    if (ms > band[0]) level = "warning";
+  }
+  return level;
+}
 
 function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -59,6 +86,13 @@ function newProbe(domain) {
     resolvedIp: null,
     resolutionMethods: [],
     consecutiveFailures: 0,
+    consecutiveHealthy: 0,
+    consecutiveLatencyBreaches: 0,
+    latencyLevel: "none",
+    failureStage: null,
+    stageTimings: null,
+    certDays: null,
+    certExpiring: false,
     history: [], // last 40 statuses, oldest first
     lastResult: null,
   };
@@ -145,38 +179,97 @@ async function queryDnsType(domain, type) {
   return { status: null, answers: [], error: lastError || "DNS query failed", provider: null };
 }
 
-// ---------- HTTP(S) reachability ----------
+// ---------- TCP / TLS stages (real sockets) ----------
 
-async function checkHttp(domain) {
-  const started = Date.now();
-  const attempts = [];
-  for (const scheme of ["https", "http"]) {
-    const url = scheme + "://" + domain + "/";
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-    try {
-      const res = await fetch(url, { method: "GET", redirect: "manual", signal: ctrl.signal });
-      // Drain/ignore body so the socket can close promptly.
-      if (res.body && typeof res.body.cancel === "function") res.body.cancel().catch(() => {});
-      clearTimeout(t);
-      return {
-        ok: true,
-        scheme,
-        statusCode: res.status,
-        latencyMs: Date.now() - started,
-        error: null,
-        attempts,
-      };
-    } catch (err) {
-      clearTimeout(t);
-      attempts.push({ scheme, error: err && err.message ? err.message : String(err) });
-    }
-  }
-  return { ok: false, scheme: null, statusCode: null, latencyMs: Date.now() - started, error: attempts.length ? attempts[attempts.length - 1].error : "HTTP check failed", attempts };
+function tcpConnect(ip, port, timeoutMs) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const sock = net.connect({ host: ip, port });
+    const t = setTimeout(() => { sock.destroy(); resolve({ ok: false, latencyMs: Date.now() - started, error: "TCP connect timeout" }); }, timeoutMs);
+    sock.once("connect", () => { clearTimeout(t); resolve({ ok: true, latencyMs: Date.now() - started, socket: sock }); });
+    sock.once("error", (e) => { clearTimeout(t); resolve({ ok: false, latencyMs: Date.now() - started, error: e.code || e.message }); });
+  });
 }
 
-// ---------- One probe round ----------
+// Try (ip, 443) for every resolved IP, then (ip, 80). On success the
+// open socket is returned for the TLS/HTTP stage; the caller owns it
+// and must destroy it (httpOverSocket does so when it finishes).
+async function tcpConnectStage(ips) {
+  const candidates = [];
+  for (const port of [443, 80]) for (const ip of ips) candidates.push({ ip, port });
+  let lastError = "no candidate";
+  let lastMs = null;
+  for (const { ip, port } of candidates) {
+    const r = await tcpConnect(ip, port, TCP_TIMEOUT_MS);
+    if (r.ok) return { available: true, ok: true, latencyMs: r.latencyMs, port, ip, socket: r.socket, error: null };
+    lastError = r.error;
+    lastMs = r.latencyMs;
+  }
+  return { available: true, ok: false, latencyMs: lastMs, port: null, ip: null, socket: null, error: lastError };
+}
 
+function tlsHandshake(socket, servername, timeoutMs) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let settled = false;
+    const done = (r) => { if (settled) return; settled = true; clearTimeout(t); resolve(r); };
+    const t = setTimeout(() => { try { socket.destroy(); } catch { /* ignore */ } done({ ok: false, latencyMs: Date.now() - started, error: "TLS handshake timeout" }); }, timeoutMs);
+    let tlsSock;
+    try {
+      tlsSock = tls.connect({ socket, servername, rejectUnauthorized: false });
+    } catch (e) {
+      clearTimeout(t);
+      return done({ ok: false, latencyMs: Date.now() - started, error: e.message });
+    }
+    tlsSock.once("secureConnect", () => {
+      const cert = tlsSock.getPeerCertificate(true) || {};
+      const days = cert.valid_to ? Math.round((Date.parse(cert.valid_to) - Date.now()) / 86400000) : null;
+      const san = cert.subjectaltname || "";
+      const sanOk = san.includes("DNS:" + servername) || (cert.subject && cert.subject.CN === servername);
+      done({ ok: true, latencyMs: Date.now() - started, socket: tlsSock, certDays: days, sanOk });
+    });
+    tlsSock.once("error", (e) => { clearTimeout(t); done({ ok: false, latencyMs: Date.now() - started, error: e.code || e.message }); });
+  });
+}
+
+// ---------- HTTP stage over an open socket ----------
+// Sends GET / and reads the status line; the latency to the first
+// byte is the TTFB. The socket is always destroyed when this finishes.
+function httpOverSocket(socket, domain, timeoutMs) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let buf = Buffer.alloc(0);
+    let ttfbMs = null;
+    let statusCode = null;
+    let settled = false;
+    const done = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(t);
+      try { socket.destroy(); } catch { /* ignore */ }
+      resolve({ ...r, ttfbMs, statusCode });
+    };
+    const t = setTimeout(() => done({ completed: false, error: "HTTP timeout" }), timeoutMs);
+    socket.on("data", (chunk) => {
+      if (ttfbMs === null) ttfbMs = Date.now() - started;
+      buf = Buffer.concat([buf, chunk]);
+      const s = buf.toString("latin1");
+      const m = s.match(/^HTTP\/\d\.\d (\d{3})/);
+      if (m) statusCode = Number(m[1]);
+      if (statusCode !== null && s.indexOf("\r\n\r\n") !== -1) done({ completed: true, error: null });
+      if (buf.length > 65536 && statusCode === null) done({ completed: false, error: "no-status-line" });
+    });
+    socket.once("error", (e) => done({ completed: false, error: e.code || e.message }));
+    socket.once("end", () => done({ completed: statusCode !== null, error: statusCode === null ? "closed-no-response" : null }));
+    socket.write("GET / HTTP/1.1\r\nHost: " + domain + "\r\nUser-Agent: domain-probe\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+  });
+}
+
+// Layered judgement (dominpro.md, same as the Worker version):
+// DNS -> TCP -> TLS -> HTTP, short-circuiting at the first failed
+// stage. Unlike the Worker, this version inspects the real TLS
+// certificate (expiry + SAN) and attaches CERT_EXPIRING when 30 or
+// fewer days remain, even when HTTP is healthy.
 async function probeDomain(domain) {
   const started = Date.now();
   const dnsResults = {};
@@ -190,14 +283,14 @@ async function probeDomain(domain) {
   const targets = [];
   let anyHit = false;
   let anyNxdomain = false;
+  let anyServfail = false;
   let dnsChannelFailed = true; // true only if every type failed at the channel level
-  let anyDnsChannelError = false;
   for (const type of DNS_TYPES) {
     const r = dnsResults[type];
-    if (r.error !== null) anyDnsChannelError = true;
     if (r.error === null) {
       dnsChannelFailed = false;
       if (r.status === 3) anyNxdomain = true;
+      if (r.status === 2) anyServfail = true;
       if (r.answers.length > 0) {
         anyHit = true;
         methods.push(type);
@@ -205,56 +298,137 @@ async function probeDomain(domain) {
       }
     }
   }
+  const dnsMs = Date.now() - started;
 
-  const http = await checkHttp(domain);
-  const latencyMs = Date.now() - started;
+  const ips = [];
+  for (const type of ["A", "AAAA"]) {
+    const ans = (dnsResults[type] && dnsResults[type].answers) || [];
+    for (const a of ans) if (!ips.includes(a.data)) ips.push(a.data);
+  }
+  const firstIp = ips.length ? ips[0] : (targets.length ? targets[0] : null);
 
-  // Judgement (see README): resolvable means online.
-  //  - any DNS hit => online (degraded only if at least one DNS channel
-  //    failed while another resolved); HTTP(S) reachability is reported
-  //    in the channel details and does not overturn the online verdict.
-  //  - NXDOMAIN / no record in all 7 types => offline.
-  //  - DNS channels failed => fall back to HTTP(S) reachability.
+  const stageTimings = { dnsMs, tcpMs: null, tlsMs: null, ttfbMs: null };
   let status;
   let reason;
-  if (anyHit) {
-    status = anyDnsChannelError ? "degraded" : "online";
-    reason = "Resolved via " + methods.join(", ") + (targets.length ? " (" + targets.slice(0, 4).join(", ") + ")" : "") + (http.ok ? "; " + http.scheme.toUpperCase() + " reachable" : "; HTTP(S) unreachable") + (anyDnsChannelError ? "; partial DNS channel failure, degraded" : "");
-  } else if (dnsChannelFailed) {
-    status = http.ok ? "online" : "unknown";
-    reason = http.ok
-      ? "DNS channels failed; online via " + http.scheme.toUpperCase() + " reachability"
-      : "DNS channels failed and HTTP(S) unreachable; cannot confirm";
-  } else if (anyNxdomain || !anyHit) {
-    status = "offline";
-    reason = anyNxdomain ? "NXDOMAIN: no record in A/AAAA/CNAME/MX/NS/TXT/SRV" : "No record in A/AAAA/CNAME/MX/NS/TXT/SRV";
-  } else {
-    status = "unknown";
-    reason = "No conclusive result";
-  }
+  let failureStage = null;
+  let httpStatus = null;
+  let certDays = null;
+  let certExpiring = false;
+  let tcp = null;
+  let tlsStage = { ok: null, latencyMs: null, certDays: null, error: null };
+  let http = null;
+  let httpScheme = null;
 
-  const firstIp = (() => {
-    for (const type of ["A", "AAAA"]) {
-      const ans = (dnsResults[type] && dnsResults[type].answers) || [];
-      if (ans.length) return ans[0].data;
-    }
-    return targets.length ? targets[0] : null;
-  })();
-
-  return {
+  const finish = () => ({
     domain,
     status,
     reason,
+    failureStage,
+    stageTimings,
+    certDays,
+    certExpiring,
+    latencyLevel: stageLatencyLevel(stageTimings),
     resolutionMethods: methods,
     resolvedIp: firstIp,
     targets: targets.slice(0, 8),
-    latencyMs,
+    httpStatus,
+    latencyMs: Date.now() - started,
     checkedAt: new Date().toISOString(),
     channels: {
       dns: dnsResults,
-      http: { ok: http.ok, scheme: http.scheme, statusCode: http.statusCode, latencyMs: http.latencyMs, error: http.error, attempts: http.attempts },
+      tcp: tcp ? { available: tcp.available, ok: tcp.ok, port: tcp.port, ip: tcp.ip, latencyMs: tcp.latencyMs, error: tcp.error } : null,
+      tls: tlsStage,
+      http: http ? { ok: http.completed, scheme: httpScheme, statusCode: http.statusCode, latencyMs: http.ttfbMs, error: http.error } : null,
     },
-  };
+  });
+
+  // Stage 1: DNS. No A/AAAA/CNAME answer short-circuits everything.
+  if (dnsChannelFailed) {
+    status = "unknown";
+    reason = "DNS channels failed; cannot confirm";
+    failureStage = "DNS";
+    return finish();
+  }
+  if (!anyHit) {
+    status = "offline";
+    reason = anyNxdomain
+      ? "NXDOMAIN: no A/AAAA/CNAME record"
+      : anyServfail
+        ? "SERVFAIL: no A/AAAA/CNAME record"
+        : "No A/AAAA/CNAME record";
+    failureStage = "DNS";
+    return finish();
+  }
+
+  // Stage 2: TCP to the resolved IP(s).
+  tcp = await tcpConnectStage(ips);
+  stageTimings.tcpMs = tcp.latencyMs;
+  if (tcp.ok === false) {
+    status = "offline";
+    reason = "TCP connect failed: " + (tcp.error || "unreachable");
+    failureStage = "TCP";
+    return finish();
+  }
+
+  // Stage 3: TLS handshake on the open socket (443 only). The socket
+  // is destroyed here on failure; on success it moves to the HTTP stage.
+  if (tcp.port === 443) {
+    const hs = await tlsHandshake(tcp.socket, domain, TLS_TIMEOUT_MS);
+    stageTimings.tlsMs = hs.latencyMs;
+    tlsStage = { ok: hs.ok, latencyMs: hs.latencyMs, certDays: hs.certDays != null ? hs.certDays : null, error: hs.error || null };
+    if (!hs.ok) {
+      status = "offline";
+      reason = "TLS handshake failed: " + (hs.error || "unreachable");
+      failureStage = "TLS";
+      return finish();
+    }
+    certDays = hs.certDays;
+    if (certDays !== null && certDays <= 0) {
+      try { hs.socket.destroy(); } catch { /* ignore */ }
+      status = "offline";
+      reason = "TLS certificate expired";
+      failureStage = "TLS";
+      return finish();
+    }
+    if (!hs.sanOk) {
+      try { hs.socket.destroy(); } catch { /* ignore */ }
+      status = "offline";
+      reason = "TLS certificate does not match this domain";
+      failureStage = "TLS";
+      return finish();
+    }
+    certExpiring = certDays !== null && certDays <= 30;
+    httpScheme = "https";
+    http = await httpOverSocket(hs.socket, domain, FETCH_TIMEOUT_MS);
+  } else {
+    // Port 80 only: plain HTTP, no TLS stage.
+    httpScheme = "http";
+    http = await httpOverSocket(tcp.socket, domain, FETCH_TIMEOUT_MS);
+  }
+  stageTimings.ttfbMs = http.ttfbMs;
+  httpStatus = http.statusCode;
+
+  // Stage 4: the request itself must complete...
+  if (!http.completed) {
+    status = "offline";
+    reason = "HTTP request failed: " + (http.error || "unreachable");
+    failureStage = "HTTP";
+    return finish();
+  }
+  // ...and the status must be 200 or an explicit 301/302.
+  if (!HTTP_ALLOWED_STATUSES.includes(http.statusCode)) {
+    status = "offline";
+    reason = "HTTP status " + http.statusCode + " not allowed";
+    failureStage = "HTTP";
+    return finish();
+  }
+
+  const level = stageLatencyLevel(stageTimings);
+  status = level === "none" && !certExpiring ? "online" : "degraded";
+  reason = "Stages passed: DNS " + methods.join("/") + ", TCP " + (tcp.port || "?") + ", " + (httpScheme === "https" ? "TLS" : "plain HTTP") + ", HTTP " + http.statusCode;
+  if (certExpiring) reason += ", CERT_EXPIRING";
+  else if (level !== "none") reason += ", latency " + level;
+  return finish();
 }
 
 function applyResult(probe, result) {
@@ -264,6 +438,11 @@ function applyResult(probe, result) {
   probe.lastCheckAt = result.checkedAt;
   probe.resolvedIp = result.resolvedIp;
   probe.resolutionMethods = result.resolutionMethods;
+  probe.failureStage = result.failureStage;
+  probe.stageTimings = result.stageTimings;
+  probe.certDays = result.certDays;
+  probe.certExpiring = result.certExpiring === true;
+  probe.latencyLevel = result.latencyLevel || "none";
   probe.lastResult = result;
   const lat = result.latencyMs;
   probe.recentLatencyMs = lat;
@@ -274,10 +453,23 @@ function applyResult(probe, result) {
   if (probe.history.length > 40) probe.history = probe.history.slice(-40);
   const onlineCount = probe.history.filter((s) => s === "online" || s === "degraded").length;
   probe.availability = probe.history.length ? Math.round((onlineCount / probe.history.length) * 100) : null;
-  probe.consecutiveFailures = (result.status === "offline" || result.status === "unknown")
-    ? probe.consecutiveFailures + 1
-    : 0;
-  return previous !== result.status ? { domain: probe.domain, from: previous, to: result.status, at: result.checkedAt } : null;
+  // Same streak rules as the Worker version (used for display history
+  // here; the Node version sends no alerts).
+  if (result.status === "offline") {
+    probe.consecutiveFailures = (probe.consecutiveFailures || 0) + 1;
+    probe.consecutiveHealthy = 0;
+    probe.consecutiveLatencyBreaches = 0;
+  } else if (result.status === "online" || result.status === "degraded") {
+    probe.consecutiveFailures = 0;
+    probe.consecutiveHealthy = (probe.consecutiveHealthy || 0) + 1;
+    probe.consecutiveLatencyBreaches = probe.latencyLevel === "none"
+      ? 0
+      : (probe.consecutiveLatencyBreaches || 0) + 1;
+  } else {
+    probe.consecutiveHealthy = 0;
+    probe.consecutiveLatencyBreaches = 0;
+  }
+  return previous !== result.status ? { domain: probe.domain, from: previous, to: result.status, at: result.checkedAt, stage: result.failureStage, reason: result.reason } : null;
 }
 
 async function runProbeRound(domains) {
@@ -309,6 +501,11 @@ function publicProbe(p) {
     resolvedIp: p.resolvedIp,
     resolutionMethods: p.resolutionMethods,
     consecutiveFailures: p.consecutiveFailures,
+    failureStage: p.failureStage || null,
+    stageTimings: p.stageTimings || null,
+    certDays: p.certDays != null ? p.certDays : null,
+    certExpiring: p.certExpiring === true,
+    latencyLevel: p.latencyLevel || "none",
     history: p.history,
     lastResult: p.lastResult,
   };

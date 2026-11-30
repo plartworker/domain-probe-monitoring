@@ -9,11 +9,44 @@
 // from the described behaviour. See cloudflare/README.md.
 
 const PRESETS = ["doc.hidns.vip", "google.com", "github.com", "cloudflare.com", "baidu.com"];
-const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
+// Layered judgement (see dominpro.md design): DNS -> TCP -> TLS -> HTTP,
+// short-circuiting at the first failed stage. The DNS stage queries only
+// A/AAAA/CNAME: a domain with nothing but NS records (e.g. doc.hidns.vip)
+// fails DNS here even though it is resolvable in the wider sense.
+const DNS_TYPES = ["A", "AAAA", "CNAME"];
 const MAX_PROBES = 20;
 const DEFAULT_BACKGROUND_URL = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
+const TCP_TIMEOUT_MS = 3000;
+const HTTP_ALLOWED_STATUSES = [200, 301, 302];
+// Latency bands per stage (warning / critical upper bounds, ms).
+// A breach never marks a probe offline on its own: it degrades the
+// status and, after 3 consecutive breaching rounds, alerts.
+const LATENCY_BANDS = {
+  dnsMs: [100, 500],
+  tcpMs: [150, 600],
+  tlsMs: [200, 800],
+  ttfbMs: [400, 1200],
+};
+const ALERT_DEBOUNCE_ROUNDS = 3;
+const RECOVERY_ROUNDS = 2;
+const ALERT_COOLDOWN_MS = 10 * 60 * 1000;
+
+// Worst latency band breached by one round's stage timings.
+// Exported (named) so the harness can unit-test the band logic;
+// the Worker runtime only uses the default export.
+export function stageLatencyLevel(timings) {
+  let level = "none";
+  for (const key of ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"]) {
+    const ms = timings && timings[key];
+    if (typeof ms !== "number") continue;
+    const band = LATENCY_BANDS[key];
+    if (ms > band[1]) return "critical";
+    if (ms > band[0]) level = "warning";
+  }
+  return level;
+}
 
 function newProbe(domain) {
   return {
@@ -28,6 +61,16 @@ function newProbe(domain) {
     resolvedIp: null,
     resolutionMethods: [],
     consecutiveFailures: 0,
+    consecutiveHealthy: 0,
+    consecutiveLatencyBreaches: 0,
+    latencyLevel: "none",
+    failureStage: null,
+    stageTimings: null,
+    certDays: null,
+    certExpiring: false,
+    alerted: false,
+    alertedLevel: null,
+    alertCooldowns: { warning: 0, critical: 0 },
     history: [], // last 40 statuses, oldest first
     lastResult: null,
   };
@@ -282,14 +325,76 @@ function appendEvents(state, fresh) {
   return withIds;
 }
 
-const STATUS_LABEL_ZH = { online: "在线", degraded: "降级", offline: "离线", unknown: "未知" };
+function stageTimingSummary(timings) {
+  if (!timings) return "";
+  const parts = [];
+  for (const [key, label] of [["dnsMs", "DNS"], ["tcpMs", "TCP"], ["tlsMs", "TLS"], ["ttfbMs", "TTFB"]]) {
+    if (typeof timings[key] === "number") parts.push(label + " " + timings[key] + "ms");
+  }
+  return parts.join(" · ");
+}
 
-function formatAlertText(events) {
-  const lines = events.map((e) => {
-    const t = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(e.at));
-    return e.domain + ": " + (STATUS_LABEL_ZH[e.from] || e.from) + " → " + (STATUS_LABEL_ZH[e.to] || e.to) + " (" + t + ")";
-  });
-  return "[域名探针提醒]\n" + lines.join("\n");
+function alertTime(iso) {
+  return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(iso));
+}
+
+// Debounced alert decisions (dominpro.md §3). Called only from the
+// scheduled handler, after a round, for the probes checked in it:
+//  - outage: 3 consecutive offline rounds -> Critical, at most once
+//    per 10-minute cooldown per level. Levels have separate
+//    cooldowns, so a Warning -> Critical escalation notifies at once.
+//  - latency: 3 consecutive rounds over a latency band -> Warning
+//    (Critical past the band's upper bound).
+//  - recovery: 2 consecutive healthy rounds after an alert -> notice.
+// A single failed round is jitter: it flips the displayed status but
+// never alerts. Returns { jobs, changed }; jobs carry ready-made text.
+function collectAlerts(state, checkedDomains) {
+  const now = Date.now();
+  const jobs = [];
+  let changed = false;
+  for (const domain of checkedDomains) {
+    const p = state.probes.find((x) => x.domain === domain);
+    if (!p || p.paused) continue;
+    if (!p.alertCooldowns || typeof p.alertCooldowns !== "object") { p.alertCooldowns = { warning: 0, critical: 0 }; changed = true; }
+    const cooldowns = p.alertCooldowns;
+    const healthy = p.status === "online" || p.status === "degraded";
+    // Recovery wins over a fresh latency warning in the same round:
+    // the probe just came back from an alerted outage.
+    if (healthy && p.alerted && (p.consecutiveHealthy || 0) >= RECOVERY_ROUNDS) {
+      p.alerted = false;
+      p.alertedLevel = null;
+      changed = true;
+      jobs.push({ level: "recovery", kind: "recovery", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 已恢复 (" + alertTime(p.lastCheckAt) + ")" });
+      continue;
+    }
+    if (p.status === "offline" && (p.consecutiveFailures || 0) >= ALERT_DEBOUNCE_ROUNDS) {
+      if (now - (cooldowns.critical || 0) >= ALERT_COOLDOWN_MS) {
+        cooldowns.critical = now;
+        p.alerted = true;
+        p.alertedLevel = "critical";
+        changed = true;
+        jobs.push({ level: "critical", kind: "down", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 在线 → 离线 (" + (p.failureStage || "?") + " 层: " + (p.lastResult ? p.lastResult.reason : "") + ") (" + alertTime(p.lastCheckAt) + ")" });
+      }
+      continue;
+    }
+    if (healthy && p.latencyLevel !== "none" && (p.consecutiveLatencyBreaches || 0) >= ALERT_DEBOUNCE_ROUNDS) {
+      const level = p.latencyLevel;
+      if (now - (cooldowns[level] || 0) >= ALERT_COOLDOWN_MS) {
+        cooldowns[level] = now;
+        p.alerted = true;
+        p.alertedLevel = level;
+        changed = true;
+        jobs.push({ level, kind: "latency", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 延迟告警 (" + level + "): " + stageTimingSummary(p.stageTimings) + " (" + alertTime(p.lastCheckAt) + ")" });
+      }
+    }
+  }
+  return { jobs, changed };
+}
+
+async function sendAlertJobs(settings, jobs) {
+  if (!jobs.length) return false;
+  for (const job of jobs) await sendAlertText(settings, job.text);
+  return true;
 }
 
 async function sendAlertText(settings, text) {
@@ -315,13 +420,8 @@ async function sendAlertText(settings, text) {
   return false;
 }
 
-// Only outage and recovery transitions alert, so the first probe of a
-// new domain (unknown → online) does not spam.
-async function sendAlerts(env, settings, events) {
-  const relevant = events.filter((e) => e.to === "offline" || e.from === "offline");
-  if (!relevant.length) return false;
-  return sendAlertText(settings, formatAlertText(relevant));
-}
+// (Replaced by collectAlerts + sendAlertJobs: alerts are debounced,
+// so a status transition alone never alerts anymore.)
 
 async function saveBackground(env, background) {
   await dbPut(env, "background", JSON.stringify(background));
@@ -367,40 +467,101 @@ async function queryDnsType(domain, type) {
   return { status: null, answers: [], error: lastError || "DNS query failed", provider: null };
 }
 
-// ---------- HTTP(S) reachability ----------
-
-async function checkHttp(domain) {
-  const started = Date.now();
-  const attempts = [];
-  for (const scheme of ["https", "http"]) {
-    const url = scheme + "://" + domain + "/";
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+// ---------- TCP stage (Cloudflare Sockets) ----------
+// TCP is proven with a real socket connect to the resolved IP. The
+// sockets module is loaded lazily: in runtimes without it (the Node
+// harness) the stage reports unavailable instead of failing the round,
+// and a later fetch failure is attributed to TLS (see probeDomain).
+// The harness injects a fake connect via globalThis.__socketsConnect.
+let socketsConnectCache = null;
+async function loadSocketsConnect() {
+  if (typeof globalThis.__socketsConnect === "function") return globalThis.__socketsConnect;
+  if (socketsConnectCache) return socketsConnectCache;
+  socketsConnectCache = (async () => {
     try {
-      const res = await fetch(url, { method: "GET", redirect: "manual", signal: ctrl.signal });
-      // Drain/ignore body so the connection can close promptly.
-      if (res.body && typeof res.body.cancel === "function") {
-        try { await res.body.cancel(); } catch { /* ignore */ }
-      }
-      clearTimeout(t);
-      return {
-        ok: true,
-        scheme,
-        statusCode: res.status,
-        latencyMs: Date.now() - started,
-        error: null,
-        attempts,
-      };
-    } catch (err) {
-      clearTimeout(t);
-      attempts.push({ scheme, error: err && err.message ? err.message : String(err) });
+      const mod = await import("cloudflare:sockets");
+      return typeof mod.connect === "function" ? mod.connect : null;
+    } catch {
+      return null;
     }
-  }
-  return { ok: false, scheme: null, statusCode: null, latencyMs: Date.now() - started, error: attempts.length ? attempts[attempts.length - 1].error : "HTTP check failed", attempts };
+  })();
+  return socketsConnectCache;
 }
 
-// ---------- One probe round ----------
+// Try (ip, 443) for every resolved IP, then (ip, 80): the design
+// allows 443 (or 80). Returns the first success, or the last error.
+async function tcpConnectStage(ips) {
+  const connectFn = await loadSocketsConnect();
+  if (!connectFn) {
+    return { available: false, ok: null, latencyMs: null, port: null, ip: null, error: "TCP sockets unavailable in this runtime" };
+  }
+  const candidates = [];
+  for (const port of [443, 80]) for (const ip of ips) candidates.push({ ip, port });
+  let lastError = "no candidate";
+  let lastMs = null;
+  for (const { ip, port } of candidates) {
+    const started = Date.now();
+    let socket = null;
+    try {
+      socket = connectFn({ hostname: ip, port });
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      if (/not (available|supported|enabled)/i.test(msg) || /proxy request failed/i.test(msg)) {
+        return { available: false, ok: null, latencyMs: null, port: null, ip: null, error: msg };
+      }
+      lastError = msg;
+      lastMs = Date.now() - started;
+      continue;
+    }
+    try {
+      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("TCP connect timeout")), TCP_TIMEOUT_MS));
+      await Promise.race([socket.opened, timeout]);
+      const ms = Date.now() - started;
+      try { socket.close(); } catch { /* ignore */ }
+      return { available: true, ok: true, latencyMs: ms, port, ip, error: null };
+    } catch (err) {
+      lastError = err && err.message ? err.message : String(err);
+      lastMs = Date.now() - started;
+      try { socket.close(); } catch { /* ignore */ }
+    }
+  }
+  // The egress proxy refused to attempt the connection at all (e.g.
+  // the runtime blocks direct sockets to its own network's IPs):
+  // that is "not measured", not a failed TCP handshake. The probe
+  // falls through to the fetch stages instead of reporting TCP down.
+  if (/proxy request failed/i.test(lastError)) {
+    return { available: false, ok: null, latencyMs: lastMs, port: null, ip: null, error: lastError };
+  }
+  return { available: true, ok: false, latencyMs: lastMs, port: null, ip: null, error: lastError };
+}
 
+// ---------- TLS + HTTP stages (fetch) ----------
+// fetch resolves when response headers arrive, so its latency is the
+// TTFB. A fetch failure after a proven TCP connect is attributed to
+// TLS (the Worker runtime exposes no peer certificate, so certDays
+// stays null here; the Node version measures it for real).
+async function fetchScheme(scheme, domain) {
+  const started = Date.now();
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(scheme + "://" + domain + "/", { method: "GET", redirect: "manual", signal: ctrl.signal });
+    if (res.body && typeof res.body.cancel === "function") {
+      try { await res.body.cancel(); } catch { /* ignore */ }
+    }
+    clearTimeout(t);
+    return { completed: true, statusCode: res.status, ttfbMs: Date.now() - started, error: null };
+  } catch (err) {
+    clearTimeout(t);
+    return { completed: false, statusCode: null, ttfbMs: Date.now() - started, error: err && err.message ? err.message : String(err) };
+  }
+}
+
+// Layered judgement (dominpro.md): DNS -> TCP -> TLS -> HTTP, with
+// short-circuiting at the first failed stage. A stage failure marks the
+// probe offline; latency over a band only degrades it (see
+// stageLatencyLevel). The Worker cannot read peer certificates, so
+// certDays stays null here; the Node version measures it for real.
 async function probeDomain(domain) {
   const started = Date.now();
   const dnsResults = {};
@@ -414,14 +575,14 @@ async function probeDomain(domain) {
   const targets = [];
   let anyHit = false;
   let anyNxdomain = false;
+  let anyServfail = false;
   let dnsChannelFailed = true; // true only if every type failed at the channel level
-  let anyDnsChannelError = false;
   for (const type of DNS_TYPES) {
     const r = dnsResults[type];
-    if (r.error !== null) anyDnsChannelError = true;
     if (r.error === null) {
       dnsChannelFailed = false;
       if (r.status === 3) anyNxdomain = true;
+      if (r.status === 2) anyServfail = true;
       if (r.answers.length > 0) {
         anyHit = true;
         methods.push(type);
@@ -429,57 +590,117 @@ async function probeDomain(domain) {
       }
     }
   }
+  const dnsMs = Date.now() - started;
 
-  const http = await checkHttp(domain);
-  const latencyMs = Date.now() - started;
+  const ips = [];
+  for (const type of ["A", "AAAA"]) {
+    const ans = (dnsResults[type] && dnsResults[type].answers) || [];
+    for (const a of ans) if (!ips.includes(a.data)) ips.push(a.data);
+  }
+  const firstIp = ips.length ? ips[0] : (targets.length ? targets[0] : null);
 
-  // Judgement (same as the Node version; see README):
-  // resolvable means online.
-  //  - any DNS hit => online (degraded only if at least one DNS channel
-  //    failed while another resolved); HTTP(S) reachability is reported
-  //    in the channel details and does not overturn the online verdict.
-  //  - NXDOMAIN / no record in all 7 types => offline.
-  //  - DNS channels failed => fall back to HTTP(S) reachability.
+  const stageTimings = { dnsMs, tcpMs: null, tlsMs: null, ttfbMs: null };
   let status;
   let reason;
-  if (anyHit) {
-    status = anyDnsChannelError ? "degraded" : "online";
-    reason = "Resolved via " + methods.join(", ") + (targets.length ? " (" + targets.slice(0, 4).join(", ") + ")" : "") + (http.ok ? "; " + http.scheme.toUpperCase() + " reachable" : "; HTTP(S) unreachable") + (anyDnsChannelError ? "; partial DNS channel failure, degraded" : "");
-  } else if (dnsChannelFailed) {
-    status = http.ok ? "online" : "unknown";
-    reason = http.ok
-      ? "DNS channels failed; online via " + http.scheme.toUpperCase() + " reachability"
-      : "DNS channels failed and HTTP(S) unreachable; cannot confirm";
-  } else if (anyNxdomain || !anyHit) {
-    status = "offline";
-    reason = anyNxdomain ? "NXDOMAIN: no record in A/AAAA/CNAME/MX/NS/TXT/SRV" : "No record in A/AAAA/CNAME/MX/NS/TXT/SRV";
-  } else {
-    status = "unknown";
-    reason = "No conclusive result";
-  }
+  let failureStage = null;
+  let httpStatus = null;
+  let tcp = null;
+  let tls = { ok: null, error: null };
+  let http = null;
 
-  const firstIp = (() => {
-    for (const type of ["A", "AAAA"]) {
-      const ans = (dnsResults[type] && dnsResults[type].answers) || [];
-      if (ans.length) return ans[0].data;
-    }
-    return targets.length ? targets[0] : null;
-  })();
-
-  return {
+  const finish = () => ({
     domain,
     status,
     reason,
+    failureStage,
+    stageTimings,
+    certDays: null,
+    certExpiring: false,
+    latencyLevel: stageLatencyLevel(stageTimings),
     resolutionMethods: methods,
     resolvedIp: firstIp,
     targets: targets.slice(0, 8),
-    latencyMs,
+    httpStatus,
+    latencyMs: Date.now() - started,
     checkedAt: new Date().toISOString(),
     channels: {
       dns: dnsResults,
-      http: { ok: http.ok, scheme: http.scheme, statusCode: http.statusCode, latencyMs: http.latencyMs, error: http.error, attempts: http.attempts },
+      tcp: tcp ? { available: tcp.available, ok: tcp.ok, port: tcp.port, ip: tcp.ip, latencyMs: tcp.latencyMs, error: tcp.error } : null,
+      tls: { ok: tls.ok, latencyMs: null, certDays: null, error: tls.error },
+      http: http ? { ok: http.completed, scheme: http.scheme, statusCode: http.statusCode, latencyMs: http.ttfbMs, error: http.error } : null,
     },
-  };
+  });
+
+  // Stage 1: DNS. No A/AAAA/CNAME answer short-circuits everything.
+  if (dnsChannelFailed) {
+    status = "unknown";
+    reason = "DNS channels failed; cannot confirm";
+    failureStage = "DNS";
+    return finish();
+  }
+  if (!anyHit) {
+    status = "offline";
+    reason = anyNxdomain
+      ? "NXDOMAIN: no A/AAAA/CNAME record"
+      : anyServfail
+        ? "SERVFAIL: no A/AAAA/CNAME record"
+        : "No A/AAAA/CNAME record";
+    failureStage = "DNS";
+    return finish();
+  }
+
+  // Stage 2: TCP to the resolved IP(s). Only a genuinely attempted
+  // and failed connect is TCP down; an unmeasured TCP stage
+  // (available === false) falls through to the fetch stages.
+  tcp = await tcpConnectStage(ips);
+  stageTimings.tcpMs = tcp.latencyMs;
+  if (tcp.ok === false && tcp.available !== false) {
+    status = "offline";
+    reason = "TCP connect failed: " + (tcp.error || "unreachable");
+    failureStage = "TCP";
+    return finish();
+  }
+
+  // Stages 3-4: TLS + HTTP via fetch. When the TCP stage could not run
+  // (no sockets in this runtime), a fetch failure is still reported at
+  // the TLS stage; when TCP was proven, the attribution is exact.
+  if (tcp.port === 80) {
+    http = { ...(await fetchScheme("http", domain)), scheme: "http" };
+    stageTimings.ttfbMs = http.ttfbMs;
+    if (!http.completed) {
+      status = "offline";
+      reason = "HTTP request failed: " + (http.error || "unreachable");
+      failureStage = "HTTP";
+      return finish();
+    }
+  } else {
+    http = { ...(await fetchScheme("https", domain)), scheme: "https" };
+    stageTimings.ttfbMs = http.ttfbMs;
+    if (!http.completed) {
+      status = "offline";
+      reason = "TLS handshake failed: " + (http.error || "unreachable");
+      failureStage = "TLS";
+      tls = { ok: false, error: http.error };
+      return finish();
+    }
+    tls = { ok: true, error: null };
+  }
+  httpStatus = http.statusCode;
+
+  // Stage 4: HTTP status allowlist (200 or explicit 301/302).
+  if (!HTTP_ALLOWED_STATUSES.includes(http.statusCode)) {
+    status = "offline";
+    reason = "HTTP status " + http.statusCode + " not allowed";
+    failureStage = "HTTP";
+    return finish();
+  }
+
+  const level = stageLatencyLevel(stageTimings);
+  status = level === "none" ? "online" : "degraded";
+  const tcpLabel = tcp.available === false ? "TCP n/a" : "TCP " + (tcp.port || "?");
+  reason = "Stages passed: DNS " + methods.join("/") + ", " + tcpLabel + ", " + (http.scheme === "https" ? "TLS" : "plain HTTP") + ", HTTP " + http.statusCode;
+  if (level !== "none") reason += ", latency " + level;
+  return finish();
 }
 
 function applyResult(probe, result) {
@@ -489,6 +710,11 @@ function applyResult(probe, result) {
   probe.lastCheckAt = result.checkedAt;
   probe.resolvedIp = result.resolvedIp;
   probe.resolutionMethods = result.resolutionMethods;
+  probe.failureStage = result.failureStage;
+  probe.stageTimings = result.stageTimings;
+  probe.certDays = result.certDays;
+  probe.certExpiring = result.certExpiring === true;
+  probe.latencyLevel = result.latencyLevel || "none";
   probe.lastResult = result;
   const lat = result.latencyMs;
   probe.recentLatencyMs = lat;
@@ -499,10 +725,28 @@ function applyResult(probe, result) {
   if (probe.history.length > 40) probe.history = probe.history.slice(-40);
   const onlineCount = probe.history.filter((s) => s === "online" || s === "degraded").length;
   probe.availability = probe.history.length ? Math.round((onlineCount / probe.history.length) * 100) : null;
-  probe.consecutiveFailures = (result.status === "offline" || result.status === "unknown")
-    ? probe.consecutiveFailures + 1
-    : 0;
-  return previous !== result.status ? { domain: probe.domain, from: previous, to: result.status, at: result.checkedAt } : null;
+  // Streaks for the debounced alerts (dominpro.md §3): a confirmed
+  // offline round extends the failure streak; an unknown round (DNS
+  // channels failed, cannot confirm) leaves it untouched; a healthy
+  // round resets it. Latency streaks only count on passing rounds.
+  if (result.status === "offline") {
+    probe.consecutiveFailures = (probe.consecutiveFailures || 0) + 1;
+    probe.consecutiveHealthy = 0;
+    probe.consecutiveLatencyBreaches = 0;
+  } else if (result.status === "online" || result.status === "degraded") {
+    probe.consecutiveFailures = 0;
+    probe.consecutiveHealthy = (probe.consecutiveHealthy || 0) + 1;
+    probe.consecutiveLatencyBreaches = probe.latencyLevel === "none"
+      ? 0
+      : (probe.consecutiveLatencyBreaches || 0) + 1;
+  } else {
+    probe.consecutiveHealthy = 0;
+    probe.consecutiveLatencyBreaches = 0;
+  }
+  if (previous !== result.status) {
+    return { domain: probe.domain, from: previous, to: result.status, at: result.checkedAt, stage: result.failureStage, reason: result.reason };
+  }
+  return null;
 }
 
 async function runProbeRound(state, domains) {
@@ -557,6 +801,11 @@ function publicProbe(p) {
     resolvedIp: p.resolvedIp,
     resolutionMethods: p.resolutionMethods,
     consecutiveFailures: p.consecutiveFailures,
+    failureStage: p.failureStage || null,
+    stageTimings: p.stageTimings || null,
+    certDays: p.certDays != null ? p.certDays : null,
+    certExpiring: p.certExpiring === true,
+    latencyLevel: p.latencyLevel || "none",
     history: p.history,
     lastResult: p.lastResult,
   };
@@ -722,6 +971,7 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 '.badge.offline { background: rgba(254,226,226,.92); color: #991b1b; } .badge.unknown { background: rgba(229,231,235,.92); color: #374151; }\n' +
 '.reason { font-size: 1rem; color: #374151; line-height: 1.6; margin-bottom: 6px; }\n' +
 '.ip-line { font-size: 0.929rem; color: #4b5563; margin-bottom: 6px; word-break: break-all; }\n' +
+'.stage-line { font-size: 0.929rem; color: #4b5563; margin-bottom: 6px; word-break: break-all; }\n' +
 '.method { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 0.857rem; background: rgba(236,253,245,.9); color: #065f46; border: 1px solid rgba(167,243,208,.9); margin: 2px 4px 2px 0; }\n' +
 '.history { display: flex; gap: 3px; margin-top: 6px; flex-wrap: wrap; }\n.history span { flex: 1 1 0; min-width: 4px; height: 24px; border-radius: 3px; background: #d1d5db; }\n' +
 '.history span.online { background: #22c55e; } .history span.degraded { background: #f59e0b; } .history span.offline { background: #ef4444; } .history span.unknown { background: #9ca3af; }\n' +
@@ -735,8 +985,8 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 '<div class="glass stat offline"><div class="label" id="offlineLabel">离线服务器</div><div class="num"><span class="dot red"></span><span id="statOffline">0</span></div></div></section>\n' +
 '<div class="glass statusbar"><span id="statusText"></span></div>\n<section id="grid"></section>\n' +
 '<footer><span id="footerText"></span> <a href="/" id="adminLink">管理后台</a></footer>\n</main>\n<script>\n' +
-'var I18N = { zh: { title: "域名探针状态", total: "服务器总数", online: "在线服务器", offline: "离线服务器", updated: "更新于", onlineS: "在线", degradedS: "降级", offlineS: "离线", unknownS: "未知", availability: "可用率", latency: "延迟", checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", methods: "解析方式", record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址", noData: "暂无数据", notFound: "没有找到这个域名。", footer: "只读状态页，30 秒自动刷新。", refresh: "刷新" },\n' +
-'en: { title: "Domain Probe Status", total: "Total servers", online: "Online servers", offline: "Offline servers", updated: "Updated", onlineS: "Online", degradedS: "Degraded", offlineS: "Offline", unknownS: "Unknown", availability: "Availability", latency: "Latency", checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", methods: "Resolution methods", record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)", noData: "No data yet", notFound: "Domain not found.", footer: "Read-only status page, auto-refreshes every 30 seconds.", refresh: "Refresh" } };\n' +
+'var I18N = { zh: { title: "域名探针状态", total: "服务器总数", online: "在线服务器", offline: "离线服务器", updated: "更新于", onlineS: "在线", degradedS: "降级", offlineS: "离线", unknownS: "未知", availability: "可用率", latency: "延迟", checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", methods: "解析方式", record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址", noData: "暂无数据", notFound: "没有找到这个域名。", footer: "只读状态页，30 秒自动刷新。", refresh: "刷新", stageFailed: "失败于 {stage} 层", certLeft: "证书剩 {n} 天", certExpiring: "证书即将过期" },\n' +
+'en: { title: "Domain Probe Status", total: "Total servers", online: "Online servers", offline: "Offline servers", updated: "Updated", onlineS: "Online", degradedS: "Degraded", offlineS: "Offline", unknownS: "Unknown", availability: "Availability", latency: "Latency", checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", methods: "Resolution methods", record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)", noData: "No data yet", notFound: "Domain not found.", footer: "Read-only status page, auto-refreshes every 30 seconds.", refresh: "Refresh", stageFailed: "Failed at the {stage} stage", certLeft: "Certificate expires in {n} days", certExpiring: "Certificate expiring soon" } };\n' +
 'var params = new URLSearchParams(location.search);\nvar lang = params.get("lang") === "en" ? "en" : (params.get("lang") === "zh" ? "zh" : "zh");\n' +
 'try { var saved = localStorage.getItem("probe-lang"); if (!params.get("lang") && (saved === "zh" || saved === "en")) lang = saved; } catch (e) {}\n' +
 'var domainFilter = params.get("domain") || "";\nfunction t(k) { return (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k; }\n' +
@@ -744,7 +994,8 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 'function dot(s) { return { online: "green", degraded: "amber", offline: "red", unknown: "grey" }[s] || "grey"; }\n' +
 'function label(s) { return { online: t("onlineS"), degraded: t("degradedS"), offline: t("offlineS"), unknown: t("unknownS") }[s] || s; }\n' +
 'function fmtTime(iso) { var d = new Date(iso); if (isNaN(d)) return "—"; function p(n) { return String(n).padStart(2, "0"); } return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()); }\n' +
-'function reasonText(p) { var r = p.lastResult; if (!r) return t("noData"); var methods = p.resolutionMethods || []; if ((p.status === "online" || p.status === "degraded") && methods.length) { var targets = r.targets || []; var res = ""; if (targets.length > 1) res = t("resolvedTo") + " " + targets[0] + " " + t("etcAddresses").replace("{n}", String(targets.length)); else if (targets.length === 1) res = t("resolvedTo") + " " + targets[0]; return t("resolvable") + " (" + methods.join(", ") + "): " + res; } return r.reason || ""; }\n' +
+'function stageLine(p) { var r = p.lastResult; if (!r || !r.stageTimings) return ""; var tm = r.stageTimings; function f(v) { return typeof v === "number" ? v + "ms" : "—"; } var s = "DNS " + f(tm.dnsMs) + " · TCP " + f(tm.tcpMs) + " · TLS " + f(tm.tlsMs) + " · TTFB " + f(tm.ttfbMs); if (r.httpStatus != null) s += " · HTTP " + r.httpStatus; if (p.certExpiring) s += " · " + t("certExpiring"); else if (typeof p.certDays === "number") s += " · " + t("certLeft").replace("{n}", String(p.certDays)); return s; }\n' +
+'function reasonText(p) { var r = p.lastResult; if (!r) return t("noData"); if (p.failureStage) return t("stageFailed").replace("{stage}", p.failureStage) + ": " + (r.reason || ""); var methods = p.resolutionMethods || []; if ((p.status === "online" || p.status === "degraded") && methods.length) { var targets = r.targets || []; var res = ""; if (targets.length > 1) res = t("resolvedTo") + " " + targets[0] + " " + t("etcAddresses").replace("{n}", String(targets.length)); else if (targets.length === 1) res = t("resolvedTo") + " " + targets[0]; return t("resolvable") + " (" + methods.join(", ") + "): " + res; } return r.reason || ""; }\n' +
 'function render(probes) {\n' +
 '  var total = probes.length, online = 0, offline = 0;\n' +
 '  probes.forEach(function (p) { if (p.status === "online") online++; else if (p.status === "offline") offline++; });\n' +
@@ -760,8 +1011,9 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 '    var methods = p.resolutionMethods || [];\n' +
 '    var hist = (p.history || []).map(function (s) { return \'<span class="\' + esc(s) + \'"></span>\'; }).join("");\n' +
 '    var ip = p.resolvedIp ? \'<div class="ip-line">\' + esc(t("resolvedIp")) + ": " + esc(p.resolvedIp) + "</div>" : "";\n' +
+'    var sl = stageLine(p); var stageDiv = sl ? \'<div class="stage-line">\' + esc(sl) + "</div>" : "";\n' +
 '    var meth = methods.length ? \'<div><span class="method">\' + methods.map(function (m) { return esc(m) + " " + esc(t("record")); }).join(\'</span><span class="method">\') + "</span></div>" : "";\n' +
-'    card.innerHTML = \'<div class="card-head"><span class="dot \' + dot(p.status) + \'"></span><h2>\' + esc(p.domain) + "</h2>" + \'<span class="badge \' + esc(p.status) + \'">\' + esc(label(p.status)) + "</span></div>" + \'<div class="reason">\' + esc(reasonText(p)) + "</div>" + ip + meth + \'<div class="history">\' + hist + "</div>" + \'<div class="meta-line">\' + esc(t("availability")) + " " + (p.availability == null ? "—" : p.availability + "%") + " &middot; " + esc(t("latency")) + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") + " &middot; " + esc(t("checks")) + " " + p.checkCount + " &middot; " + esc(t("lastCheck")) + " " + fmtTime(p.lastCheckAt) + "</div>";\n' +
+'    card.innerHTML = \'<div class="card-head"><span class="dot \' + dot(p.status) + \'"></span><h2>\' + esc(p.domain) + "</h2>" + \'<span class="badge \' + esc(p.status) + \'">\' + esc(label(p.status)) + "</span></div>" + \'<div class="reason">\' + esc(reasonText(p)) + "</div>" + stageDiv + ip + meth + \'<div class="history">\' + hist + "</div>" + \'<div class="meta-line">\' + esc(t("availability")) + " " + (p.availability == null ? "—" : p.availability + "%") + " &middot; " + esc(t("latency")) + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") + " &middot; " + esc(t("checks")) + " " + p.checkCount + " &middot; " + esc(t("lastCheck")) + " " + fmtTime(p.lastCheckAt) + "</div>";\n' +
 '    grid.appendChild(card);\n' +
 '  });\n' +
 '}\n' +
@@ -1043,18 +1295,22 @@ export default {
   // Cron Trigger: background probing even when nobody has the page
   // open. Runs every minute (see [triggers] in wrangler.toml and the
   // schedules set by the deploy script). Status changes are stored
-  // in D1 and alerted from here only, so a transition alerts once.
+  // in D1; alerts are debounced (3 consecutive failures, 10-minute
+  // cooldown per level, recovery after 2 healthy rounds) and sent
+  // from here only, so a transition alone never spams.
   async scheduled(event, env, ctx) {
     try {
       if (!env.PROBE_DB) return;
       const state = await loadState(env);
       await ensureDailyReset(env, state);
-      const { events } = await runDueRound(env, state, null, false);
+      const { events, results } = await runDueRound(env, state, null, false);
       if (events.length) {
         appendEvents(state, events);
         await saveEvents(env, state.events);
-        await sendAlerts(env, state.alertSettings, events);
       }
+      const { jobs, changed } = collectAlerts(state, results.map((r) => r.domain));
+      if (jobs.length) await sendAlertJobs(state.alertSettings, jobs);
+      if (changed) await saveProbes(env, state.probes);
     } catch (e) {
       console.error("scheduled probe failed", e);
     }

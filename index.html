@@ -75,6 +75,7 @@ label { font-size: 1rem; }
 .round-info { font-size: 0.929rem; color: #6b7280; margin-left: auto; white-space: nowrap; }
 .reason { font-size: 1rem; color: #374151; line-height: 1.6; margin-bottom: 6px; }
 .ip-line { font-size: 0.929rem; color: #4b5563; line-height: 1.6; margin-bottom: 6px; word-break: break-all; }
+.stage-line { font-size: 0.929rem; color: #4b5563; line-height: 1.6; margin-bottom: 6px; word-break: break-all; }
 .methods-row { margin-bottom: 4px; }
 .methods-label { font-size: 0.929rem; color: #4b5563; margin-right: 6px; }
 .meta-line { font-size: 1rem; color: #4b5563; margin-top: 8px; }
@@ -323,14 +324,14 @@ function guardButton(btn, fn) {
 const I18N = {
   zh: {
     title: "域名探针监控",
-    subtitle: "服务端探针：通过 DNS-over-HTTPS 查询 DNS（A、AAAA、CNAME、MX、NS、TXT、SRV）并检测 HTTPS/HTTP 可达性。任何 DNS 命中即视为在线。",
+    subtitle: "服务端探针：按 DNS → TCP → TLS → HTTP 四层判定，任一层失败即离线；延迟超标或证书将过期则降级。",
     total: "服务器总数", online: "在线服务器", offline: "离线服务器", degraded: "降级", unknown: "未知",
     lastRound: "上轮：", addPlaceholder: "添加域名，如 example.com（批量用逗号/换行分隔）",
     add: "添加", interval: "巡检间隔", opt10: "10 秒", opt30: "30 秒", opt60: "1 分钟", opt300: "5 分钟",
     pauseAll: "全部暂停", resumeAll: "全部恢复", checkNow: "立即检测", customBg: "自定义背景", fontSizeLabel: "字体大小",
     alertTitle: "提醒设置", alertTypeLabel: "提醒方式", alertOff: "关闭", alertTelegram: "Telegram", alertWebhook: "Webhook",
     alertBotToken: "Bot Token", alertChatId: "Chat ID", alertWebhookUrl: "Webhook 地址", alertSave: "保存", alertTest: "发送测试",
-    alertSaved: "已保存", alertFailed: "保存失败：", alertTestOk: "测试提醒已发送", alertTestFail: "测试失败：", alertHint: "只在离线和恢复时提醒；后台每分钟巡检一次，即使不打开页面也会提醒。Token 只存在服务端，不会显示出来。",
+    alertSaved: "已保存", alertFailed: "保存失败：", alertTestOk: "测试提醒已发送", alertTestFail: "测试失败：", alertHint: "连续 3 次失败发离线提醒（同级别 10 分钟冷却），延迟连续 3 次超标发警告，恢复后发恢复通知；后台每分钟巡检一次，即使不打开页面也会提醒。Token 只存在服务端，不会显示出来。",
     alertEdit: "修改", alertBot: "Bot", alertChat: "聊天", alertTokenUnchanged: "留空则不改",
     chatTypeGroup: "群组", chatTypeSupergroup: "超级群组", chatTypeChannel: "频道", chatTypePrivate: "私聊",
     authPassword: "管理密码", authUnlock: "解锁", authLock: "锁定", authChange: "修改密码", authSetPassword: "设置管理密码",
@@ -344,7 +345,7 @@ const I18N = {
     brightness: "背景亮度", upload: "上传图片（JPG/PNG，最大 10MB）",
     imageUrl: "图片链接（http/https，JPG/PNG/WebP，最大 10MB）", setFromLink: "从链接设置",
     restoreBg: "恢复默认背景", close: "关闭",
-    hint: "检测的 DNS 类型：A、AAAA、CNAME、MX、NS、TXT、SRV。能解析即在线；降级指 DNS 已解析但某个 DNS 通道失败。",
+    hint: "四层判定：DNS 查 A/AAAA/CNAME，TCP 连 443（或 80），TLS 握手验证书，HTTP 状态码只认 200/301/302；失败立即短路。连续 3 次失败才发提醒。",
     events: "事件", noEvents: "暂无状态变化。", footer: "页面打开时轮询。探针列表存储在服务端。",
     statusOnline: "在线", statusDegraded: "降级", statusOffline: "离线", statusUnknown: "未知",
     paused: "已暂停", availability: "可用率", recentLatency: "最近延迟", average: "平均延迟",
@@ -357,17 +358,18 @@ const I18N = {
     record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址",
     noProbeYet: "暂无检测结果", thisRound: "本轮", checkedTimes: "已检 {n} 次",
     allPausedStatus: "已全部暂停", methodsLabel: "解析方式", ttlLabel: "TTL",
+    stageFailed: "失败于 {stage} 层", certLeft: "证书剩 {n} 天", certExpiring: "证书即将过期", stagesPassed: "四层全部通过",
   },
   en: {
     title: "Domain Probe Monitoring",
-    subtitle: "Server-side probes: DNS (A, AAAA, CNAME, MX, NS, TXT, SRV) via DNS-over-HTTPS plus HTTPS/HTTP reachability. Any DNS hit means online.",
+    subtitle: "Server-side probes: layered DNS → TCP → TLS → HTTP checks. Any failed stage means offline; latency breaches or an expiring certificate mean degraded.",
     total: "Total servers", online: "Online servers", offline: "Offline servers", degraded: "Degraded", unknown: "Unknown",
     lastRound: "Last round: ", addPlaceholder: "Add domain, e.g. example.com (comma/newline separated for batch)",
     add: "Add", interval: "Poll interval", opt10: "10 seconds", opt30: "30 seconds", opt60: "1 minute", opt300: "5 minutes",
     pauseAll: "Pause all", resumeAll: "Resume all", checkNow: "Check now", customBg: "Custom background", fontSizeLabel: "Font size",
     alertTitle: "Alert settings", alertTypeLabel: "Alert method", alertOff: "Off", alertTelegram: "Telegram", alertWebhook: "Webhook",
     alertBotToken: "Bot Token", alertChatId: "Chat ID", alertWebhookUrl: "Webhook URL", alertSave: "Save", alertTest: "Send test",
-    alertSaved: "Saved", alertFailed: "Save failed: ", alertTestOk: "Test alert sent", alertTestFail: "Test failed: ", alertHint: "Alerts only on outage and recovery. Background checks run every minute, even with the page closed. Tokens are stored server-side only and never shown.",
+    alertSaved: "Saved", alertFailed: "Save failed: ", alertTestOk: "Test alert sent", alertTestFail: "Test failed: ", alertHint: "Outage alerts fire after 3 consecutive failures (10-minute cooldown per level), latency warnings after 3 consecutive breaches, and a recovery notice once the probe is healthy again. Background checks run every minute, even with the page closed. Tokens are stored server-side only and never shown.",
     alertEdit: "Edit", alertBot: "Bot", alertChat: "Chat", alertTokenUnchanged: "Leave blank to keep",
     chatTypeGroup: "Group", chatTypeSupergroup: "Supergroup", chatTypeChannel: "Channel", chatTypePrivate: "Private chat",
     authPassword: "Management password", authUnlock: "Unlock", authLock: "Lock", authChange: "Change password", authSetPassword: "Set management password",
@@ -381,7 +383,7 @@ const I18N = {
     brightness: "Background brightness", upload: "Upload image (JPG/PNG, max 10MB)",
     imageUrl: "Image URL (http/https, JPG/PNG/WebP, max 10MB)", setFromLink: "Set from link",
     restoreBg: "Restore default background", close: "Close",
-    hint: "DNS types checked: A, AAAA, CNAME, MX, NS, TXT, SRV. Resolvable means online; degraded means resolved by DNS but a DNS channel failed.",
+    hint: "Layered judgement: DNS checks A/AAAA/CNAME, TCP connects to 443 (or 80), TLS verifies the certificate, HTTP accepts only 200/301/302; a failure short-circuits the later stages. Alerts fire after 3 consecutive failures.",
     events: "Events", noEvents: "No status changes yet.", footer: "Polling runs while this page is open. The probe list is stored server-side.",
     statusOnline: "Online", statusDegraded: "Degraded", statusOffline: "Offline", statusUnknown: "Unknown",
     paused: "paused", availability: "Availability", recentLatency: "Recent latency", average: "Average",
@@ -394,6 +396,7 @@ const I18N = {
     record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)",
     noProbeYet: "No probe result yet", thisRound: "This round", checkedTimes: "Checked {n} times",
     allPausedStatus: "All paused", methodsLabel: "Resolution methods", ttlLabel: "TTL",
+    stageFailed: "Failed at the {stage} stage", certLeft: "Certificate expires in {n} days", certExpiring: "Certificate expiring soon", stagesPassed: "All stages passed",
   }
 };
 let lang = "zh";
@@ -402,10 +405,31 @@ function t(key) { return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
 function translateReason(reason) {
   if (lang !== "zh" || !reason) return reason || "";
   if (reason === "No conclusive result") return "无确定结果";
+  if (reason === "DNS channels failed; cannot confirm") return "DNS 通道失败；无法确认";
+  if (reason === "NXDOMAIN: no A/AAAA/CNAME record") return "NXDOMAIN：无 A/AAAA/CNAME 记录";
+  if (reason === "SERVFAIL: no A/AAAA/CNAME record") return "SERVFAIL：无 A/AAAA/CNAME 记录";
+  if (reason === "No A/AAAA/CNAME record") return "无 A/AAAA/CNAME 记录";
+  if (reason === "TLS certificate expired") return "TLS 证书已过期";
+  if (reason === "TLS certificate does not match this domain") return "TLS 证书与该域名不匹配";
+  let m = reason.match(/^TCP connect failed: (.+)$/);
+  if (m) return "TCP 连接失败：" + m[1];
+  m = reason.match(/^TLS handshake failed: (.+)$/);
+  if (m) return "TLS 握手失败：" + m[1];
+  m = reason.match(/^HTTP request failed: (.+)$/);
+  if (m) return "HTTP 请求失败：" + m[1];
+  m = reason.match(/^HTTP status (\d+) not allowed$/);
+  if (m) return "HTTP 状态码 " + m[1] + " 不在允许范围";
+  m = reason.match(/^Stages passed: DNS (.+), TCP (\S+), (TLS|plain HTTP), HTTP (\d+)(.*)$/);
+  if (m) {
+    const tail = m[5].replace(", CERT_EXPIRING", "，证书即将过期").replace(", latency warning", "，延迟警告").replace(", latency critical", "，延迟严重");
+    return "四层全部通过：DNS " + m[1] + "，TCP " + m[2] + "，" + (m[3] === "TLS" ? "TLS" : "纯 HTTP") + "，HTTP " + m[4] + tail;
+  }
+  // Legacy reasons from the previous resolvable-means-online rule,
+  // kept for stored results predating the layered judgement.
   if (reason === "DNS channels failed and HTTP(S) unreachable; cannot confirm") return "DNS 通道失败且 HTTP(S) 不可达；无法确认";
   if (reason === "NXDOMAIN: no record in A/AAAA/CNAME/MX/NS/TXT/SRV") return "NXDOMAIN：A/AAAA/CNAME/MX/NS/TXT/SRV 均无记录";
   if (reason === "No record in A/AAAA/CNAME/MX/NS/TXT/SRV") return "A/AAAA/CNAME/MX/NS/TXT/SRV 均无记录";
-  const m = reason.match(/^Resolved via (.+)$/);
+  m = reason.match(/^Resolved via (.+)$/);
   if (m) {
     const parts = m[1].split(";");
     const head = parts[0].trim();
@@ -446,18 +470,31 @@ function dnsIpInfo(p) {
   }
   return { ips, ttl };
 }
+function stageLine(p) {
+  const r = p.lastResult;
+  if (!r || !r.stageTimings) return "";
+  const tm = r.stageTimings;
+  const f = (v) => (typeof v === "number" ? v + "ms" : "—");
+  let s = "DNS " + f(tm.dnsMs) + " · TCP " + f(tm.tcpMs) + " · TLS " + f(tm.tlsMs) + " · TTFB " + f(tm.ttfbMs);
+  if (r.httpStatus != null) s += " · HTTP " + r.httpStatus;
+  if (p.certExpiring) s += " · " + t("certExpiring");
+  else if (typeof p.certDays === "number") s += " · " + t("certLeft").replace("{n}", String(p.certDays));
+  return s;
+}
 function cardLines(p) {
   const r = p.lastResult;
-  if (!r) return { reason: esc(t("noProbeYet")), ipLine: "", methods: "" };
+  if (!r) return { reason: esc(t("noProbeYet")), ipLine: "", methods: "", stage: "" };
   const methods = p.resolutionMethods || [];
   let reason;
-  if ((p.status === "online" || p.status === "degraded") && methods.length) {
+  if (p.failureStage) {
+    reason = esc(t("stageFailed").replace("{stage}", p.failureStage)) + " — " + esc(translateReason(r.reason || ""));
+  } else if ((p.status === "online" || p.status === "degraded") && methods.length) {
     const targets = r.targets || [];
     const names = methods.map((m) => esc(m) + " " + t("record")).join(" / ");
     let resolved = "";
     if (targets.length > 1) resolved = t("resolvedTo") + " " + esc(targets[0]) + " " + t("etcAddresses").replace("{n}", String(targets.length));
     else if (targets.length === 1) resolved = t("resolvedTo") + " " + esc(targets[0]);
-    reason = esc(t("resolvable")) + "（" + names + "）：" + resolved;
+    reason = esc(t("stagesPassed")) + "（" + names + "）：" + resolved;
   } else {
     reason = esc(translateReason(r.reason || ""));
   }
@@ -469,7 +506,7 @@ function cardLines(p) {
     ipLine = esc(t("resolvedIp")) + ": " + esc(shown) + esc(extra) + (info.ttl !== null ? " · " + t("ttlLabel") + " " + info.ttl + "s" : "");
   }
   const methodsHtml = methods.length ? '<span class="methods-label">' + esc(t("methodsLabel")) + '</span>' + methods.map((m) => '<span class="method">' + esc(m) + " " + esc(t("record")) + "</span>").join("") : "";
-  return { reason, ipLine, methods: methodsHtml };
+  return { reason, ipLine, methods: methodsHtml, stage: stageLine(p) };
 }
 
 const AUTH_KEY = "probe-admin-password";
@@ -651,6 +688,7 @@ function render() {
       '<div class="card-head"><span class="dot ' + statusDot(p.status) + '"></span><h2>' + esc(p.domain) + "</h2>" +
       '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + '</span><span class="round-info">' + esc(roundInfo) + "</span></div>" +
       '<div class="reason">' + lines.reason + "</div>" +
+      (lines.stage ? '<div class="stage-line">' + esc(lines.stage) + "</div>" : "") +
       (lines.ipLine ? '<div class="ip-line">' + lines.ipLine + "</div>" : "") +
       (lines.methods ? '<div class="methods-row">' + lines.methods + "</div>" : "") +
       '<div class="history" aria-label="Last 40 checks">' + hist + "</div>" +
@@ -685,7 +723,7 @@ function recordEvents(list) {
     if (shownEventIds.has(id)) return;
     shownEventIds.add(id);
     const li = document.createElement("li");
-    li.textContent = new Date(ev.at).toLocaleString() + ": " + ev.domain + " " + statusLabel(ev.from) + " → " + statusLabel(ev.to);
+    li.textContent = new Date(ev.at).toLocaleString() + ": " + ev.domain + " " + statusLabel(ev.from) + " → " + statusLabel(ev.to) + (ev.stage ? " (" + t("stageFailed").replace("{stage}", ev.stage) + ")" : "");
     el.prepend(li);
   });
 }
