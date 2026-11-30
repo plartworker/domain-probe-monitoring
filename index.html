@@ -50,12 +50,17 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
-.bg-overlay.open { display: block; }
-.bg-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
-.bg-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
-.bg-panel.open { display: block; }
-.bg-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.bg-overlay, .pwd-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open, .pwd-overlay.open { display: block; }
+.bg-panel, .pwd-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-panel h3, .pwd-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.bg-panel.open, .pwd-panel.open { display: block; }
+.bg-panel .row, .pwd-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.pwd-panel .row input { width: 100%; }
+.pwd-panel .row .btn-row { display: flex; gap: 8px; }
+.pwd-head { display: flex; align-items: center; justify-content: space-between; }
+.pwd-head h3 { margin: 0; }
+.pwd-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
 .hint { font-size: 0.929rem; color: #6b7280; word-break: break-all; }
 #grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
@@ -85,8 +90,6 @@ label { font-size: 1rem; }
 .channel-details { margin-top: 8px; font-size: 0.929rem; }
 .channel-details pre { white-space: pre-wrap; word-break: break-all; background: rgba(255,255,255,.85); border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; }
 #events { padding: 10px 12px; margin-top: 8px; }
-#authBar { padding: 10px 12px; margin-top: 8px; }
-#authBar[hidden] { display: none; }
 #alertSection { padding: 10px 12px; margin-top: 8px; }
 #alertSummaryLines { display: block; }
 #alertSummaryLines > div { margin-top: 4px; }
@@ -129,42 +132,6 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
 
   <div class="glass statusbar"><span class="dot blue"></span><span id="statusText">服务端探针运行中 · 下一轮 — · 上一轮 — · 降级 0 · 未知 0</span></div>
 
-  <div class="glass" id="authBar" hidden>
-    <div class="alert-row" id="authUnlockRow">
-      <label><span id="authPasswordLabel">管理密码</span>
-        <input type="password" id="authPassword" autocomplete="current-password" placeholder="••••••••">
-      </label>
-      <button type="button" class="primary" id="authUnlockBtn">解锁</button>
-      <span class="hint" id="authHint"></span>
-    </div>
-    <div class="alert-row" id="authSetupRow" hidden>
-      <label><span id="authNewLabel">设置管理密码</span>
-        <input type="password" id="authNewPassword" autocomplete="new-password" placeholder="••••••••">
-      </label>
-      <label><span id="authConfirmLabel">再输一次</span>
-        <input type="password" id="authConfirmPassword" autocomplete="new-password" placeholder="••••••••">
-      </label>
-      <button type="button" class="primary" id="authSetupBtn">保存密码</button>
-      <span class="hint" id="authSetupHint"></span>
-    </div>
-    <div class="alert-row" id="authAuthedRow" hidden>
-      <span class="hint" id="authAuthedText">已解锁，可以修改。</span>
-      <button type="button" id="authChangeBtn">修改密码</button>
-      <button type="button" id="authLockBtn">锁定</button>
-    </div>
-    <div class="alert-row" id="authChangeRow" hidden>
-      <label><span id="authNewLabel2">新密码</span>
-        <input type="password" id="authChangePassword" autocomplete="new-password" placeholder="••••••••">
-      </label>
-      <label><span id="authConfirmLabel2">再输一次</span>
-        <input type="password" id="authChangeConfirm" autocomplete="new-password" placeholder="••••••••">
-      </label>
-      <button type="button" class="primary" id="authChangeSaveBtn">保存新密码</button>
-      <span class="hint" id="authChangeHint"></span>
-    </div>
-    <div class="hint" id="authNote">查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。</div>
-  </div>
-
   <section class="glass toolbar">
     <div class="toolbar-row">
       <button class="primary" id="checkAllBtn" type="button">立即巡检</button>
@@ -181,6 +148,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
         <button id="bgBtn" type="button" aria-expanded="false">自定义背景</button>
         </span>
       <span class="brightness-wrap"><label id="brightnessLabel" for="brightnessSlider">背景亮度</label><input type="range" id="brightnessSlider" min="60" max="200" value="100"><b id="brightnessValue">100%</b></span>
+      <button id="pwdBtn" type="button" aria-expanded="false">管理密码</button>
     </div>
     <div class="add-row add-section">
       <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
@@ -258,6 +226,42 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
             <button id="bgCloseBtn" type="button">关闭</button>
           </div>
         </div>
+<div class="pwd-overlay" id="pwdOverlay"></div>
+<div class="pwd-panel" id="pwdPanel" role="dialog" aria-label="管理密码">
+  <div class="pwd-head"><h3 id="pwdTitle">管理密码</h3><button class="pwd-close" id="pwdCloseBtn" type="button" aria-label="关闭">×</button></div>
+  <div class="row" id="pwdUnlockRow">
+    <label><span id="pwdPasswordLabel">管理密码</span>
+      <input type="password" id="pwdPassword" autocomplete="current-password" placeholder="••••••••">
+    </label>
+    <div class="btn-row"><button type="button" class="primary" id="pwdUnlockBtn">解锁</button></div>
+    <span class="hint" id="pwdHint"></span>
+  </div>
+  <div class="row" id="pwdSetupRow">
+    <label><span id="pwdNewLabel">设置管理密码</span>
+      <input type="password" id="pwdNewPassword" autocomplete="new-password" placeholder="••••••••">
+    </label>
+    <label><span id="pwdConfirmLabel">再输一次</span>
+      <input type="password" id="pwdConfirmPassword" autocomplete="new-password" placeholder="••••••••">
+    </label>
+    <div class="btn-row"><button type="button" class="primary" id="pwdSetupBtn">保存密码</button></div>
+    <span class="hint" id="pwdSetupHint"></span>
+  </div>
+  <div class="row" id="pwdAuthedRow">
+    <span class="hint" id="pwdAuthedText">已解锁，可以修改。</span>
+    <div class="btn-row"><button type="button" id="pwdChangeBtn">修改密码</button><button type="button" id="pwdLockBtn">锁定</button></div>
+  </div>
+  <div class="row" id="pwdChangeRow" style="display:none">
+    <label><span id="pwdNewLabel2">新密码</span>
+      <input type="password" id="pwdChangePassword" autocomplete="new-password" placeholder="••••••••">
+    </label>
+    <label><span id="pwdConfirmLabel2">再输一次</span>
+      <input type="password" id="pwdChangeConfirm" autocomplete="new-password" placeholder="••••••••">
+    </label>
+    <div class="btn-row"><button type="button" class="primary" id="pwdChangeSaveBtn">保存新密码</button></div>
+    <span class="hint" id="pwdChangeHint"></span>
+  </div>
+  <div class="hint" id="pwdNote">查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。</div>
+</div>
 <script>
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
 const DEFAULT_BG = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
@@ -285,7 +289,7 @@ const I18N = {
     authAgain: "再输一次", authNewPassword: "新密码", authSavePassword: "保存密码", authSaveNew: "保存新密码",
     authUnlocked: "已解锁，可以修改。", authNote: "查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。",
     authWrong: "密码不对，请重新输入。", authRequired: "需要管理密码，请先解锁。",
-    authMismatch: "两次输入不一致。", authTooShort: "密码至少 4 位。", authSaved: "密码已保存。", authNeedUnlock: "请先在上方解锁后再修改。",
+    authMismatch: "两次输入不一致。", authTooShort: "密码至少 4 位。", authSaved: "密码已保存。", authNeedUnlock: "请先在上方解锁后再修改。", authManage: "管理密码", authUnlockedShort: "已解锁",
     brightness: "背景亮度", upload: "上传图片（JPG/PNG，最大 10MB）",
     imageUrl: "图片链接（http/https，JPG/PNG/WebP，最大 10MB）", setFromLink: "从链接设置",
     restoreBg: "恢复默认背景", close: "关闭",
@@ -319,7 +323,7 @@ const I18N = {
     authAgain: "Again", authNewPassword: "New password", authSavePassword: "Save password", authSaveNew: "Save new password",
     authUnlocked: "Unlocked. You can now make changes.", authNote: "Viewing needs no password. Changes (add, delete, pause, background, alert settings) need the management password.",
     authWrong: "Wrong password. Try again.", authRequired: "Management password required. Unlock first.",
-    authMismatch: "Passwords do not match.", authTooShort: "Password must be at least 4 characters.", authSaved: "Password saved.", authNeedUnlock: "Unlock above before making changes.",
+    authMismatch: "Passwords do not match.", authTooShort: "Password must be at least 4 characters.", authSaved: "Password saved.", authNeedUnlock: "Unlock above before making changes.", authManage: "Management password", authUnlockedShort: "Unlocked",
     brightness: "Background brightness", upload: "Upload image (JPG/PNG, max 10MB)",
     imageUrl: "Image URL (http/https, JPG/PNG/WebP, max 10MB)", setFromLink: "Set from link",
     restoreBg: "Restore default background", close: "Close",
@@ -418,8 +422,7 @@ function storedPassword() { try { return sessionStorage.getItem(AUTH_KEY) || "";
 async function api(path, opts) {
   const method = (opts && opts.method) || "GET";
   if (method === "POST" && !path.startsWith("/api/auth/") && authState.passwordSet && !storedPassword()) {
-    renderAuthBar();
-    const input = $("authPassword"); if (input) input.focus();
+    openPwdPanel();
     throw new Error(t("authNeedUnlock"));
   }
   const headers = { "Content-Type": "application/json" };
@@ -429,21 +432,35 @@ async function api(path, opts) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) {
     try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
-    authState.passwordSet = true; authState.authed = false; renderAuthBar();
+    authState.passwordSet = true; authState.authed = false; renderPwdPanel();
     throw new Error(t("authRequired"));
   }
   if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
   return data;
 }
 
-function renderAuthBar() {
-  const bar = $("authBar");
-  bar.hidden = false;
-  $("authUnlockRow").hidden = true; $("authSetupRow").hidden = true; $("authAuthedRow").hidden = true; $("authChangeRow").hidden = true;
-  if (!authState.passwordSet) { $("authSetupRow").hidden = false; return; }
-  if (authState.authed) { $("authAuthedRow").hidden = false; return; }
-  $("authUnlockRow").hidden = false;
+function refreshPwdButton() {
+  const btn = $("pwdBtn");
+  if (!authState.passwordSet) { btn.textContent = t("authSetPassword"); return; }
+  btn.textContent = authState.authed ? t("authUnlockedShort") : t("authManage");
 }
+
+function renderPwdPanel() {
+  const show = (id, visible) => { $(id).style.display = visible ? "flex" : "none"; };
+  show("pwdUnlockRow", authState.passwordSet && !authState.authed);
+  show("pwdSetupRow", !authState.passwordSet);
+  show("pwdAuthedRow", authState.passwordSet && authState.authed);
+  $("pwdTitle").textContent = !authState.passwordSet ? t("authSetPassword") : (authState.authed ? t("authManage") : t("authPassword"));
+  refreshPwdButton();
+}
+
+function openPwdPanel() {
+  renderPwdPanel();
+  $("pwdPanel").classList.add("open"); $("pwdOverlay").classList.add("open"); $("pwdBtn").setAttribute("aria-expanded", "true");
+  const first = $("pwdPanel").querySelector("input");
+  if (first) first.focus();
+}
+function closePwdPanel() { $("pwdPanel").classList.remove("open"); $("pwdOverlay").classList.remove("open"); $("pwdBtn").setAttribute("aria-expanded", "false"); }
 
 async function loadAuthStatus() {
   try {
@@ -451,44 +468,48 @@ async function loadAuthStatus() {
     authState.passwordSet = !!s.passwordSet;
     authState.authed = !!s.authed;
   } catch (e) { authState.passwordSet = false; authState.authed = false; }
-  renderAuthBar();
+  renderPwdPanel();
 }
 
-$("authUnlockBtn").addEventListener("click", async () => {
-  const pw = $("authPassword").value;
-  $("authHint").textContent = "";
+$("pwdBtn").addEventListener("click", (e) => { e.stopPropagation(); $("pwdPanel").classList.contains("open") ? closePwdPanel() : openPwdPanel(); });
+$("pwdCloseBtn").addEventListener("click", closePwdPanel);
+$("pwdOverlay").addEventListener("click", closePwdPanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePwdPanel(); });
+$("pwdUnlockBtn").addEventListener("click", async () => {
+  const pw = $("pwdPassword").value;
+  $("pwdHint").textContent = "";
   try {
     await api("/api/auth/login", { method: "POST", body: JSON.stringify({ password: pw }) });
     try { sessionStorage.setItem(AUTH_KEY, pw); } catch (e) {}
-    authState.authed = true; $("authPassword").value = ""; renderAuthBar();
-  } catch (err) { $("authHint").textContent = t("authWrong"); }
+    authState.authed = true; $("pwdPassword").value = ""; renderPwdPanel(); closePwdPanel();
+  } catch (err) { $("pwdHint").textContent = t("authWrong"); }
 });
-$("authPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") $("authUnlockBtn").click(); });
-$("authLockBtn").addEventListener("click", () => {
+$("pwdPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pwdUnlockBtn").click(); });
+$("pwdLockBtn").addEventListener("click", () => {
   try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
-  authState.authed = false; renderAuthBar();
+  authState.authed = false; renderPwdPanel();
 });
-$("authSetupBtn").addEventListener("click", async () => {
-  const a = $("authNewPassword").value, b = $("authConfirmPassword").value;
-  const hint = $("authSetupHint"); hint.textContent = "";
+$("pwdSetupBtn").addEventListener("click", async () => {
+  const a = $("pwdNewPassword").value, b = $("pwdConfirmPassword").value;
+  const hint = $("pwdSetupHint"); hint.textContent = "";
   if (a.length < 4) { hint.textContent = t("authTooShort"); return; }
   if (a !== b) { hint.textContent = t("authMismatch"); return; }
   try {
     await api("/api/auth/password", { method: "POST", body: JSON.stringify({ newPassword: a }) });
     try { sessionStorage.setItem(AUTH_KEY, a); } catch (e) {}
-    authState.passwordSet = true; authState.authed = true; renderAuthBar();
+    authState.passwordSet = true; authState.authed = true; renderPwdPanel(); closePwdPanel();
   } catch (err) { hint.textContent = err.message; }
 });
-$("authChangeBtn").addEventListener("click", () => { $("authChangeRow").hidden = !$("authChangeRow").hidden; });
-$("authChangeSaveBtn").addEventListener("click", async () => {
-  const a = $("authChangePassword").value, b = $("authChangeConfirm").value;
-  const hint = $("authChangeHint"); hint.textContent = "";
+$("pwdChangeBtn").addEventListener("click", () => { const row = $("pwdChangeRow"); row.style.display = row.style.display === "none" ? "flex" : "none"; });
+$("pwdChangeSaveBtn").addEventListener("click", async () => {
+  const a = $("pwdChangePassword").value, b = $("pwdChangeConfirm").value;
+  const hint = $("pwdChangeHint"); hint.textContent = "";
   if (a.length < 4) { hint.textContent = t("authTooShort"); return; }
   if (a !== b) { hint.textContent = t("authMismatch"); return; }
   try {
     await api("/api/auth/password", { method: "POST", body: JSON.stringify({ currentPassword: storedPassword(), newPassword: a }) });
     try { sessionStorage.setItem(AUTH_KEY, a); } catch (e) {}
-    $("authChangeRow").hidden = true; hint.textContent = t("authSaved");
+    $("pwdChangeRow").style.display = "none"; hint.textContent = t("authSaved");
   } catch (err) { hint.textContent = err.message; }
 });
 
@@ -736,11 +757,11 @@ function applyLang() {
   $("alertSaveBtn").textContent = t("alertSave"); $("alertTestBtn").textContent = t("alertTest");
   $("alertEditBtn").textContent = t("alertEdit"); $("alertSummaryTestBtn").textContent = t("alertTest");
   $("alertHintText").textContent = t("alertHint");
-  $("authPasswordLabel").textContent = t("authPassword"); $("authUnlockBtn").textContent = t("authUnlock");
-  $("authNewLabel").textContent = t("authSetPassword"); $("authConfirmLabel").textContent = t("authAgain"); $("authSetupBtn").textContent = t("authSavePassword");
-  $("authAuthedText").textContent = t("authUnlocked"); $("authChangeBtn").textContent = t("authChange"); $("authLockBtn").textContent = t("authLock");
-  $("authNewLabel2").textContent = t("authNewPassword"); $("authConfirmLabel2").textContent = t("authAgain"); $("authChangeSaveBtn").textContent = t("authSaveNew");
-  $("authNote").textContent = t("authNote");
+  $("pwdPasswordLabel").textContent = t("authPassword"); $("pwdUnlockBtn").textContent = t("authUnlock");
+  $("pwdNewLabel").textContent = t("authSetPassword"); $("pwdConfirmLabel").textContent = t("authAgain"); $("pwdSetupBtn").textContent = t("authSavePassword");
+  $("pwdAuthedText").textContent = t("authUnlocked"); $("pwdChangeBtn").textContent = t("authChange"); $("pwdLockBtn").textContent = t("authLock");
+  $("pwdNewLabel2").textContent = t("authNewPassword"); $("pwdConfirmLabel2").textContent = t("authAgain"); $("pwdChangeSaveBtn").textContent = t("authSaveNew");
+  $("pwdNote").textContent = t("authNote"); refreshPwdButton();
   $("uploadLabel").textContent = t("upload");
   $("imageUrlLabel").textContent = t("imageUrl");
   $("bgUrlBtn").textContent = t("setFromLink");
