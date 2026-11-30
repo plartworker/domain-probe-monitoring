@@ -12,6 +12,8 @@ Management password (Worker only): viewing (GET) stays open; every change (POST)
 
 Maintenance writes (Worker only): `POST /api/admin/kv` with `{ key, value }` upserts one D1 row, or deletes it when `value` is `null`; it needs the management password like every other POST, and the password rows are rejected as keys. It exists because writing D1 from outside through the Cloudflare API channel takes minutes per call, while the Worker writes through its binding in milliseconds — bulk maintenance such as seeding the self-hosted default background in chunks goes through here over plain HTTPS (see `seed_via_endpoint.py` in the maintainer's seed-assets, not in this repo).
 
+Public status page and badge (Worker only): `GET /status` serves a read-only page with no password UI and no mutation controls (`?lang=en` for English, `?domain=` to show one probe), and `GET /badge.svg` (alias `/api/badge.svg`) serves a shields-style SVG badge showing the overall state, or one probe's state with `?domain=` (`?label=` overrides the badge's left-hand text). The main page's share panel shows the status-page link and copyable Markdown/HTML badge snippets.
+
 ## Deploy with Wrangler (CLI)
 
 Run these commands from this `cloudflare/` directory.

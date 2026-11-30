@@ -52,17 +52,18 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-overlay, .pwd-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
-.bg-overlay.open, .pwd-overlay.open { display: block; }
-.bg-panel, .pwd-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
-.bg-panel h3, .pwd-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
-.bg-panel.open, .pwd-panel.open { display: block; }
-.bg-panel .row, .pwd-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.pwd-panel .row input { width: 100%; }
-.pwd-panel .row .btn-row { display: flex; gap: 8px; }
-.pwd-head { display: flex; align-items: center; justify-content: space-between; }
-.pwd-head h3 { margin: 0; }
-.pwd-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
+.bg-overlay, .pwd-overlay, .share-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open, .pwd-overlay.open, .share-overlay.open { display: block; }
+.bg-panel, .pwd-panel, .share-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-panel h3, .pwd-panel h3, .share-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.bg-panel.open, .pwd-panel.open, .share-panel.open { display: block; }
+.bg-panel .row, .pwd-panel .row, .share-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.pwd-panel .row input, .share-panel .row input { width: 100%; }
+.pwd-panel .row .btn-row, .share-panel .row .btn-row { display: flex; gap: 8px; }
+.pwd-head, .share-head { display: flex; align-items: center; justify-content: space-between; }
+.pwd-head h3, .share-head h3 { margin: 0; }
+.pwd-close, .share-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
+#shareBadgePreview { align-self: flex-start; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
 .hint { font-size: 0.929rem; color: #6b7280; word-break: break-all; }
 #grid { display: grid; grid-template-columns: 1fr; gap: 8px; }
@@ -151,6 +152,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
         </span>
       <span class="brightness-wrap"><label id="brightnessLabel" for="brightnessSlider">背景亮度</label><input type="range" id="brightnessSlider" min="60" max="200" value="100"><b id="brightnessValue">100%</b></span>
       <button id="pwdBtn" type="button" aria-expanded="false">管理密码</button>
+      <button id="shareBtn" type="button" aria-expanded="false">分享状态页</button>
     </div>
     <div class="add-row add-section">
       <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
@@ -264,6 +266,30 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
   </div>
   <div class="hint" id="pwdNote">查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。</div>
 </div>
+<div class="share-overlay" id="shareOverlay"></div>
+<div class="share-panel" id="sharePanel" role="dialog" aria-label="分享状态页">
+  <div class="share-head"><h3 id="shareTitle">分享状态页</h3><button class="share-close" id="shareCloseBtn" type="button" aria-label="关闭">×</button></div>
+  <div class="row">
+    <label><span id="shareStatusLinkLabel">状态页链接</span>
+      <input type="text" id="shareStatusUrl" readonly>
+    </label>
+    <div class="btn-row"><button type="button" id="shareCopyUrlBtn">复制链接</button><button type="button" id="shareOpenBtn">在新标签页打开</button></div>
+  </div>
+  <div class="row">
+    <span id="shareBadgeLabel">状态徽章</span>
+    <img id="shareBadgePreview" alt="status badge">
+    <label><span id="shareMarkdownLabel">Markdown</span>
+      <input type="text" id="shareMarkdown" readonly>
+    </label>
+    <div class="btn-row"><button type="button" id="shareCopyMdBtn">复制 Markdown</button></div>
+    <label><span id="shareHtmlLabel">HTML</span>
+      <input type="text" id="shareHtml" readonly>
+    </label>
+    <div class="btn-row"><button type="button" id="shareCopyHtmlBtn">复制 HTML</button></div>
+    <span class="hint" id="shareHint"></span>
+  </div>
+  <div class="row"><span class="hint" id="shareNote">只读页面，访客看不到管理按钮、密码入口和设置，只能看在线状态。</span></div>
+</div>
 <script>
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
 const DEFAULT_BG = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
@@ -311,6 +337,9 @@ const I18N = {
     authUnlocked: "已解锁，可以修改。", authNote: "查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。",
     authWrong: "密码不对，请重新输入。", authRequired: "需要管理密码，请先解锁。",
     authMismatch: "两次输入不一致。", authTooShort: "密码至少 4 位。", authSaved: "密码已保存。", authNeedUnlock: "请先在上方解锁后再修改。", authManage: "管理密码", authUnlockedShort: "已解锁",
+    share: "分享状态页", shareStatusLink: "状态页链接", shareBadge: "状态徽章", shareMarkdown: "Markdown", shareHtml: "HTML",
+    shareCopyLink: "复制链接", shareOpen: "在新标签页打开", shareCopyMd: "复制 Markdown", shareCopyHtml: "复制 HTML",
+    shareCopied: "已复制", shareNote: "只读页面，访客看不到管理按钮、密码入口和设置，只能看在线状态。",
     brightness: "背景亮度", upload: "上传图片（JPG/PNG，最大 10MB）",
     imageUrl: "图片链接（http/https，JPG/PNG/WebP，最大 10MB）", setFromLink: "从链接设置",
     restoreBg: "恢复默认背景", close: "关闭",
@@ -345,6 +374,9 @@ const I18N = {
     authUnlocked: "Unlocked. You can now make changes.", authNote: "Viewing needs no password. Changes (add, delete, pause, background, alert settings) need the management password.",
     authWrong: "Wrong password. Try again.", authRequired: "Management password required. Unlock first.",
     authMismatch: "Passwords do not match.", authTooShort: "Password must be at least 4 characters.", authSaved: "Password saved.", authNeedUnlock: "Unlock above before making changes.", authManage: "Management password", authUnlockedShort: "Unlocked",
+    share: "Share status page", shareStatusLink: "Status page URL", shareBadge: "Status badge", shareMarkdown: "Markdown", shareHtml: "HTML",
+    shareCopyLink: "Copy link", shareOpen: "Open in new tab", shareCopyMd: "Copy Markdown", shareCopyHtml: "Copy HTML",
+    shareCopied: "Copied", shareNote: "Read-only: visitors see only online status, no admin buttons, password prompts, or settings.",
     brightness: "Background brightness", upload: "Upload image (JPG/PNG, max 10MB)",
     imageUrl: "Image URL (http/https, JPG/PNG/WebP, max 10MB)", setFromLink: "Set from link",
     restoreBg: "Restore default background", close: "Close",
@@ -538,6 +570,48 @@ $("pwdChangeSaveBtn").addEventListener("click", guardButton($("pwdChangeSaveBtn"
     $("pwdChangeRow").style.display = "none"; hint.textContent = t("authSaved");
   } catch (err) { hint.textContent = err.message; }
 }));
+
+// Share panel: read-only status page + badge links. Nothing here needs
+// the management password; the targets are public GET endpoints.
+function shareUrls() {
+  const origin = location.origin;
+  return { status: origin + "/status", badge: origin + "/badge.svg" };
+}
+function fillSharePanel() {
+  const u = shareUrls();
+  $("shareStatusUrl").value = u.status;
+  $("shareMarkdown").value = "[![域名探针状态](" + u.badge + ")](" + u.status + ")";
+  $("shareHtml").value = '<a href="' + u.status + '"><img src="' + u.badge + '" alt="status"></a>';
+  $("shareBadgePreview").src = u.badge;
+  $("shareBadgePreview").alt = t("shareBadge");
+  $("shareHint").textContent = "";
+}
+function openSharePanel() {
+  fillSharePanel();
+  $("sharePanel").classList.add("open"); $("shareOverlay").classList.add("open"); $("shareBtn").setAttribute("aria-expanded", "true");
+}
+function closeSharePanel() { $("sharePanel").classList.remove("open"); $("shareOverlay").classList.remove("open"); $("shareBtn").setAttribute("aria-expanded", "false"); }
+function fallbackCopy(value, done) {
+  const el = document.createElement("textarea");
+  el.value = value; el.style.position = "fixed"; el.style.opacity = "0";
+  document.body.appendChild(el); el.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  document.body.removeChild(el); done();
+}
+function copyShareText(value) {
+  const done = () => { $("shareHint").textContent = t("shareCopied"); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(value).then(done).catch(() => fallbackCopy(value, done));
+  else fallbackCopy(value, done);
+}
+$("shareBtn").addEventListener("click", (e) => { e.stopPropagation(); $("sharePanel").classList.contains("open") ? closeSharePanel() : openSharePanel(); });
+$("shareCloseBtn").addEventListener("click", closeSharePanel);
+$("shareOverlay").addEventListener("click", closeSharePanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSharePanel(); });
+$("shareCopyUrlBtn").addEventListener("click", () => copyShareText($("shareStatusUrl").value));
+$("shareCopyMdBtn").addEventListener("click", () => copyShareText($("shareMarkdown").value));
+$("shareCopyHtmlBtn").addEventListener("click", () => copyShareText($("shareHtml").value));
+$("shareOpenBtn").addEventListener("click", () => window.open($("shareStatusUrl").value, "_blank", "noopener"));
+["shareStatusUrl", "shareMarkdown", "shareHtml"].forEach((id) => $(id).addEventListener("click", function () { this.select(); }));
 
 function applyBackground(bg) {
   const backdrop = $("backdrop");
@@ -792,6 +866,18 @@ function applyLang() {
   $("pauseAllBtn").textContent = allPaused ? t("resumeAll") : t("pauseAll");
   $("checkAllBtn").textContent = t("checkAllNow");
   $("bgBtn").textContent = t("customBg");
+  $("shareBtn").textContent = t("share");
+  $("sharePanel").setAttribute("aria-label", t("share"));
+  $("shareTitle").textContent = t("share");
+  $("shareStatusLinkLabel").textContent = t("shareStatusLink");
+  $("shareBadgeLabel").textContent = t("shareBadge");
+  $("shareMarkdownLabel").textContent = t("shareMarkdown");
+  $("shareHtmlLabel").textContent = t("shareHtml");
+  $("shareCopyUrlBtn").textContent = t("shareCopyLink");
+  $("shareOpenBtn").textContent = t("shareOpen");
+  $("shareCopyMdBtn").textContent = t("shareCopyMd");
+  $("shareCopyHtmlBtn").textContent = t("shareCopyHtml");
+  $("shareNote").textContent = t("shareNote");
   $("bgPanel").setAttribute("aria-label", t("bgPanelLabel"));
   $("bgPanelTitle").textContent = t("bgPanelLabel");
   $("brightnessLabel").textContent = t("brightness");

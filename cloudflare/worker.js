@@ -635,6 +635,143 @@ function backgroundResponse(state) {
   };
 }
 
+// ---------- Public status page + badge (Worker only) ----------
+// /status is a read-only page: it only GETs /api/probes and
+// /api/background, and contains no password UI, no add/pause/delete
+// controls and no settings forms, so it is safe to share. /badge.svg
+// is a small shields-style SVG for READMEs and dashboards; both are
+// public and need no password. ?domain= filters to one probe,
+// ?label= overrides the badge's left-hand text, ?lang=en switches the
+// status page to English.
+
+function escXml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[c]));
+}
+
+function badgeSvg(label, value, color) {
+  const charW = 6.7;
+  const labelW = Math.round(String(label).length * charW) + 10;
+  const valueW = Math.round(String(value).length * charW) + 10;
+  const w = labelW + valueW;
+  const lx = (labelW / 2).toFixed(1);
+  const vx = (labelW + valueW / 2).toFixed(1);
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="20" role="img" aria-label="' + escXml(label) + ": " + escXml(value) + '">' +
+    '<clipPath id="r"><rect width="' + w + '" height="20" rx="3"/></clipPath>' +
+    '<g clip-path="url(#r)"><rect width="' + labelW + '" height="20" fill="#555"/><rect x="' + labelW + '" width="' + valueW + '" height="20" fill="' + color + '"/></g>' +
+    '<g fill="#fff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11"><text x="' + lx + '" y="14" text-anchor="middle">' + escXml(label) + '</text>' +
+    '<text x="' + vx + '" y="14" text-anchor="middle">' + escXml(value) + '</text></g></svg>';
+}
+
+function badgeResponse(state, params) {
+  const labelParam = params.get("label");
+  const domain = params.get("domain");
+  let label, value, color;
+  if (domain) {
+    const p = state.probes.find((x) => x.domain === domain.toLowerCase());
+    label = labelParam || domain;
+    if (!p) { value = "not found"; color = "#9ba1a6"; }
+    else {
+      value = p.status;
+      color = { online: "#4c1", degraded: "#dfb317", offline: "#e05d44", unknown: "#9ba1a6" }[p.status] || "#9ba1a6";
+    }
+  } else {
+    label = labelParam || "status";
+    const total = state.probes.length;
+    const offline = state.probes.filter((p) => p.status === "offline").length;
+    const degraded = state.probes.filter((p) => p.status === "degraded").length;
+    const unknown = state.probes.filter((p) => p.status === "unknown").length;
+    const online = state.probes.filter((p) => p.status === "online").length;
+    if (total === 0) { value = "no probes"; color = "#9ba1a6"; }
+    else if (offline > 0) { value = offline + " offline"; color = "#e05d44"; }
+    else if (degraded > 0) { value = degraded + " degraded"; color = "#dfb317"; }
+    else if (unknown > 0) { value = unknown + " unknown"; color = "#9ba1a6"; }
+    else { value = online + "/" + total + " online"; color = "#4c1"; }
+  }
+  return new Response(badgeSvg(label, value, color), {
+    headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff" },
+  });
+}
+
+// Self-contained read-only status page. All data comes from the open
+// GET endpoints, refreshed every 30 s. The inline script uses only
+// string concatenation (no nested template literals) so this whole
+// page can live in one template literal in worker.js.
+const STATUS_HTML = '<!DOCTYPE html>\n' +
+'<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+'<meta name="robots" content="noindex,nofollow">\n<title>域名探针状态</title>\n<style>\n' +
+'* { box-sizing: border-box; }\nhtml { font-size: 12px; }\nhtml, body { margin: 0; padding: 0; overflow-x: clip; }\n' +
+'body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #334155; background: #dbe4ee; min-height: 100vh; }\n' +
+'#backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: linear-gradient(135deg, #e8eef5, #dbe4ee 55%, #cfd8e6); }\n' +
+'#backdrop img { width: 100%; height: 100%; object-fit: cover; display: block; }\n' +
+'main { position: relative; z-index: 10; max-width: 720px; margin: 0 auto; padding: 12px; }\n' +
+'h1 { color: #fff; margin: 4px 0 8px; font-size: 1.857rem; text-shadow: 0 1px 10px rgba(30,41,59,.35); }\n' +
+'.header-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }\n' +
+'button { border: 1px solid #d1d5db; border-radius: 8px; padding: 5px 12px; background: rgba(255,255,255,.9); color: #334155; cursor: pointer; min-height: 30px; font: inherit; }\n' +
+'.glass { background: rgba(255,255,255,.55); backdrop-filter: blur(20px) saturate(170%); border: 1px solid rgba(255,255,255,.8); border-radius: 16px; box-shadow: 0 8px 24px rgba(31,41,55,.13); }\n' +
+'.summary { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 8px; }\n' +
+'.stat { padding: 10px; }\n.stat.offline { border: 2px solid #ef4444; }\n.stat .label { font-size: 0.929rem; color: #4b5563; margin-bottom: 4px; }\n' +
+'.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }\n' +
+'.dot.blue { background: #3b82f6; } .dot.green { background: #22c55e; } .dot.red { background: #ef4444; } .dot.amber { background: #f59e0b; } .dot.grey { background: #9ca3af; }\n' +
+'.stat .num { font-size: 2.143rem; font-weight: 800; display: flex; align-items: center; gap: 8px; }\n.stat .num .dot { width: 12px; height: 12px; }\n' +
+'.statusbar { padding: 8px 12px; margin-bottom: 8px; font-size: 1rem; }\n' +
+'#grid { display: grid; grid-template-columns: 1fr; gap: 8px; }\n' +
+'.card { padding: 12px; word-break: break-word; }\n.card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }\n' +
+'.card h2 { margin: 0; font-size: 1.357rem; word-break: break-all; }\n' +
+'.badge { display: inline-block; border-radius: 999px; padding: 4px 10px; font-size: 0.929rem; font-weight: 700; }\n' +
+'.badge.online { background: rgba(220,252,231,.92); color: #166534; } .badge.degraded { background: rgba(254,243,199,.92); color: #92400e; }\n' +
+'.badge.offline { background: rgba(254,226,226,.92); color: #991b1b; } .badge.unknown { background: rgba(229,231,235,.92); color: #374151; }\n' +
+'.reason { font-size: 1rem; color: #374151; line-height: 1.6; margin-bottom: 6px; }\n' +
+'.ip-line { font-size: 0.929rem; color: #4b5563; margin-bottom: 6px; word-break: break-all; }\n' +
+'.method { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 0.857rem; background: rgba(236,253,245,.9); color: #065f46; border: 1px solid rgba(167,243,208,.9); margin: 2px 4px 2px 0; }\n' +
+'.history { display: flex; gap: 3px; margin-top: 6px; flex-wrap: wrap; }\n.history span { flex: 1 1 0; min-width: 4px; height: 24px; border-radius: 3px; background: #d1d5db; }\n' +
+'.history span.online { background: #22c55e; } .history span.degraded { background: #f59e0b; } .history span.offline { background: #ef4444; } .history span.unknown { background: #9ca3af; }\n' +
+'.meta-line { font-size: 1rem; color: #4b5563; margin-top: 8px; }\n' +
+'footer { color: rgba(255,255,255,.85); font-size: 0.929rem; margin: 8px 2px; }\nfooter a { color: #fff; }\n' +
+'@media (min-width: 768px) { main { max-width: 960px; padding: 16px; } #grid { grid-template-columns: 1fr 1fr; } }\n' +
+'</style>\n</head>\n<body>\n<div id="backdrop"><img id="backdropImg" alt=""></div>\n<main>\n' +
+'<div class="header-row"><h1 id="pageTitle">域名探针状态</h1><button id="langBtn" type="button">English</button></div>\n' +
+'<section class="summary"><div class="glass stat"><div class="label" id="totalLabel">服务器总数</div><div class="num"><span class="dot blue"></span><span id="statTotal">0</span></div></div>\n' +
+'<div class="glass stat"><div class="label" id="onlineLabel">在线服务器</div><div class="num"><span class="dot green"></span><span id="statOnline">0</span></div></div>\n' +
+'<div class="glass stat offline"><div class="label" id="offlineLabel">离线服务器</div><div class="num"><span class="dot red"></span><span id="statOffline">0</span></div></div></section>\n' +
+'<div class="glass statusbar"><span id="statusText"></span></div>\n<section id="grid"></section>\n' +
+'<footer><span id="footerText"></span> <a href="/" id="adminLink">管理后台</a></footer>\n</main>\n<script>\n' +
+'var I18N = { zh: { title: "域名探针状态", total: "服务器总数", online: "在线服务器", offline: "离线服务器", updated: "更新于", onlineS: "在线", degradedS: "降级", offlineS: "离线", unknownS: "未知", availability: "可用率", latency: "延迟", checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", methods: "解析方式", record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址", noData: "暂无数据", notFound: "没有找到这个域名。", footer: "只读状态页，30 秒自动刷新。", refresh: "刷新" },\n' +
+'en: { title: "Domain Probe Status", total: "Total servers", online: "Online servers", offline: "Offline servers", updated: "Updated", onlineS: "Online", degradedS: "Degraded", offlineS: "Offline", unknownS: "Unknown", availability: "Availability", latency: "Latency", checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", methods: "Resolution methods", record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)", noData: "No data yet", notFound: "Domain not found.", footer: "Read-only status page, auto-refreshes every 30 seconds.", refresh: "Refresh" } };\n' +
+'var params = new URLSearchParams(location.search);\nvar lang = params.get("lang") === "en" ? "en" : (params.get("lang") === "zh" ? "zh" : "zh");\n' +
+'try { var saved = localStorage.getItem("probe-lang"); if (!params.get("lang") && (saved === "zh" || saved === "en")) lang = saved; } catch (e) {}\n' +
+'var domainFilter = params.get("domain") || "";\nfunction t(k) { return (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k; }\n' +
+'function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\'/g, "&#39;"); }\n' +
+'function dot(s) { return { online: "green", degraded: "amber", offline: "red", unknown: "grey" }[s] || "grey"; }\n' +
+'function label(s) { return { online: t("onlineS"), degraded: t("degradedS"), offline: t("offlineS"), unknown: t("unknownS") }[s] || s; }\n' +
+'function fmtTime(iso) { var d = new Date(iso); if (isNaN(d)) return "—"; function p(n) { return String(n).padStart(2, "0"); } return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()); }\n' +
+'function reasonText(p) { var r = p.lastResult; if (!r) return t("noData"); var methods = p.resolutionMethods || []; if ((p.status === "online" || p.status === "degraded") && methods.length) { var targets = r.targets || []; var res = ""; if (targets.length > 1) res = t("resolvedTo") + " " + targets[0] + " " + t("etcAddresses").replace("{n}", String(targets.length)); else if (targets.length === 1) res = t("resolvedTo") + " " + targets[0]; return t("resolvable") + " (" + methods.join(", ") + "): " + res; } return r.reason || ""; }\n' +
+'function render(probes) {\n' +
+'  var total = probes.length, online = 0, offline = 0;\n' +
+'  probes.forEach(function (p) { if (p.status === "online") online++; else if (p.status === "offline") offline++; });\n' +
+'  document.getElementById("statTotal").textContent = total;\n' +
+'  document.getElementById("statOnline").textContent = online;\n' +
+'  document.getElementById("statOffline").textContent = offline;\n' +
+'  var latest = 0; probes.forEach(function (p) { var v = p.lastCheckAt ? Date.parse(p.lastCheckAt) : 0; if (v > latest) latest = v; });\n' +
+'  document.getElementById("statusText").textContent = t("updated") + " " + (latest ? fmtTime(new Date(latest).toISOString()) : "—");\n' +
+'  var grid = document.getElementById("grid"); grid.innerHTML = "";\n' +
+'  if (!probes.length) { grid.innerHTML = "<p>" + t("notFound") + "</p>"; return; }\n' +
+'  probes.forEach(function (p) {\n' +
+'    var card = document.createElement("article"); card.className = "glass card";\n' +
+'    var methods = p.resolutionMethods || [];\n' +
+'    var hist = (p.history || []).map(function (s) { return \'<span class="\' + esc(s) + \'"></span>\'; }).join("");\n' +
+'    var ip = p.resolvedIp ? \'<div class="ip-line">\' + esc(t("resolvedIp")) + ": " + esc(p.resolvedIp) + "</div>" : "";\n' +
+'    var meth = methods.length ? \'<div><span class="method">\' + methods.map(function (m) { return esc(m) + " " + esc(t("record")); }).join(\'</span><span class="method">\') + "</span></div>" : "";\n' +
+'    card.innerHTML = \'<div class="card-head"><span class="dot \' + dot(p.status) + \'"></span><h2>\' + esc(p.domain) + "</h2>" + \'<span class="badge \' + esc(p.status) + \'">\' + esc(label(p.status)) + "</span></div>" + \'<div class="reason">\' + esc(reasonText(p)) + "</div>" + ip + meth + \'<div class="history">\' + hist + "</div>" + \'<div class="meta-line">\' + esc(t("availability")) + " " + (p.availability == null ? "—" : p.availability + "%") + " &middot; " + esc(t("latency")) + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") + " &middot; " + esc(t("checks")) + " " + p.checkCount + " &middot; " + esc(t("lastCheck")) + " " + fmtTime(p.lastCheckAt) + "</div>";\n' +
+'    grid.appendChild(card);\n' +
+'  });\n' +
+'}\n' +
+'function applyLang() { document.documentElement.lang = lang === "zh" ? "zh-CN" : "en"; document.title = t("title"); document.getElementById("pageTitle").textContent = t("title"); document.getElementById("langBtn").textContent = lang === "zh" ? "English" : "中文"; document.getElementById("totalLabel").textContent = t("total"); document.getElementById("onlineLabel").textContent = t("online"); document.getElementById("offlineLabel").textContent = t("offline"); document.getElementById("footerText").textContent = t("footer"); }\n' +
+'async function refresh() { try { var d = await (await fetch("/api/probes")).json(); var list = d.probes || []; if (domainFilter) list = list.filter(function (p) { return p.domain === domainFilter.toLowerCase(); }); render(list); } catch (e) {} }\n' +
+'async function loadBg() { try { var bg = await (await fetch("/api/background")).json(); var img = document.getElementById("backdropImg"); if (bg.imageUrl) img.src = bg.imageUrl; document.getElementById("backdrop").style.filter = "brightness(" + (bg.brightness || 100) + "%)"; } catch (e) {} }\n' +
+'document.getElementById("langBtn").addEventListener("click", function () { var u = new URL(location.href); u.searchParams.set("lang", lang === "zh" ? "en" : "zh"); location.href = u.toString(); });\n' +
+'applyLang(); loadBg(); refresh(); setInterval(refresh, 30000);\n' +
+'</scr' + 'ipt>\n</body>\n</html>\n';
+
 // ---------- Request handling ----------
 
 function jsonResponse(obj, statusCode) {
@@ -668,6 +805,21 @@ export default {
 
       // Static assets (Workers Static Assets, ASSETS binding). The
       // frontend is served from ./public and only calls relative /api/*.
+      // Public read-only routes come first: the status page needs no
+      // state and no password; the badge reads probe state only.
+      if (pathname === "/status" && request.method === "GET") {
+        return new Response(STATUS_HTML, {
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" },
+        });
+      }
+      if (pathname === "/badge.svg" && request.method === "GET") {
+        if (!env.PROBE_DB) {
+          return jsonResponse({ error: "PROBE_DB binding is not configured" }, 500);
+        }
+        const badgeState = await loadState(env);
+        await ensureDailyReset(env, badgeState);
+        return badgeResponse(badgeState, url.searchParams);
+      }
       if (!pathname.startsWith("/api/")) {
         if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
           return await env.ASSETS.fetch(request);
@@ -714,6 +866,10 @@ export default {
       const isMutation = request.method === "POST" && pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/");
       if (isMutation && state.passwordSet && !(await checkPassword(state, requestPassword(request)))) {
         return jsonResponse({ error: "Unauthorized: management password required" }, 401);
+      }
+
+      if (pathname === "/api/badge.svg" && request.method === "GET") {
+        return badgeResponse(state, url.searchParams);
       }
 
       if (pathname === "/api/alerts" && request.method === "GET") {
