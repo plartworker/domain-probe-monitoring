@@ -172,6 +172,18 @@ async function dbPut(env, key, value) {
   ).bind(key, value).run();
 }
 
+async function dbDelete(env, key) {
+  await env.PROBE_DB.prepare("DELETE FROM kv_store WHERE key = ?1").bind(key).run();
+}
+
+// Keys writable through /api/admin/kv. The password rows are excluded:
+// the management password changes only via /api/auth/password, which
+// stores it as a salted hash, never as plaintext.
+function isAdminKvKey(key) {
+  if (typeof key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(key)) return false;
+  return key !== "admin-password" && key !== "admin-password-salt" && key !== "admin-password-hash";
+}
+
 async function savePassword(env, password) {
   const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const hash = await sha256Hex(salt + ":" + password);
@@ -839,6 +851,31 @@ export default {
         state.background = { imageUrl: null, sourceUrl: null, brightness: 100, isCustom: false };
         await saveBackground(env, state.background);
         return jsonResponse(backgroundResponse(state));
+      }
+
+      // Maintenance write path for D1, gated by the same management
+      // password as every other POST. The Worker writes D1 through its
+      // binding in milliseconds, while writing D1 from outside through
+      // the Cloudflare API channel takes minutes per call — so bulk
+      // maintenance (e.g. seeding the self-hosted default background
+      // in chunks) goes through here over plain HTTPS instead.
+      // Body: { key, value } — value is a string to store, or null to
+      // delete the row. No read: state stays readable only through the
+      // existing masked endpoints.
+      if (pathname === "/api/admin/kv" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        if (!isAdminKvKey(body.key)) {
+          return jsonResponse({ error: "Invalid or protected key" }, 400);
+        }
+        if (body.value === null) {
+          await dbDelete(env, body.key);
+          return jsonResponse({ ok: true, key: body.key, deleted: true });
+        }
+        if (typeof body.value !== "string" || body.value.length > 1000000) {
+          return jsonResponse({ error: "Value must be a string of at most 1000000 characters" }, 400);
+        }
+        await dbPut(env, body.key, body.value);
+        return jsonResponse({ ok: true, key: body.key });
       }
 
       return jsonResponse({ error: "Not found" }, 404);

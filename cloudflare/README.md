@@ -10,6 +10,8 @@ Background probing and alerts (Worker only): a Cron Trigger (`[triggers]` in `wr
 
 Management password (Worker only): viewing (GET) stays open; every change (POST) requires the management password, sent as the `x-probe-password` header. The password is stored as a salted SHA-256 hash in a single D1 row (`admin-password`), set or changed from the page (`/api/auth/password`; a change needs the current password, the first set does not). When no password is set yet, the page shows a one-time setup form.
 
+Maintenance writes (Worker only): `POST /api/admin/kv` with `{ key, value }` upserts one D1 row, or deletes it when `value` is `null`; it needs the management password like every other POST, and the password rows are rejected as keys. It exists because writing D1 from outside through the Cloudflare API channel takes minutes per call, while the Worker writes through its binding in milliseconds — bulk maintenance such as seeding the self-hosted default background in chunks goes through here over plain HTTPS (see `seed_via_endpoint.py` in the maintainer's seed-assets, not in this repo).
+
 ## Deploy with Wrangler (CLI)
 
 Run these commands from this `cloudflare/` directory.
