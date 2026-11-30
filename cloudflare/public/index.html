@@ -43,7 +43,9 @@ h1 { color: #fff; margin: 4px 0 8px; font-size: 1.857rem; font-weight: 700; lett
 input, select, textarea, button { font: inherit; min-height: 30px; }
 input[type="text"], input[type="password"], textarea, select { border: 1px solid #d1d5db; border-radius: 8px; padding: 6px 10px; background: #fff; width: 100%; }
 input[type="range"] { min-height: 30px; width: 100%; accent-color: #2563eb; }
-button { border: 1px solid #d1d5db; border-radius: 8px; padding: 5px 12px; background: #fff; color: #334155; cursor: pointer; box-shadow: none; }
+button { border: 1px solid #d1d5db; border-radius: 8px; padding: 5px 12px; background: #fff; color: #334155; cursor: pointer; box-shadow: none; transition: transform .08s ease, filter .12s ease, opacity .15s ease; }
+button:active:not(:disabled) { transform: scale(.94); filter: brightness(.94); }
+button:disabled { opacity: .55; cursor: default; }
 button.primary { background: #3b82f6; color: #fff; border-color: #3b82f6; box-shadow: none; }
 button.danger { color: #b91c1c; background: #fee2e2; border-color: #fecaca; margin-left: auto; }
 label { font-size: 1rem; }
@@ -271,6 +273,25 @@ let pollTimer = null;
 let allPaused = false;
 let lastRoundAt = null;
 let lastCounts = { degraded: 0, unknown: 0 };
+// pollIntervalMs mirrors the server-stored round interval: the page
+// timer and the Cron share it, so the countdown (last round + interval)
+// and the stored check count always describe the same schedule.
+// serverClockSkew corrects the countdown for clock drift between this
+// browser and the server (serverNow is returned by GET /api/probes).
+let pollIntervalMs = 30000;
+let serverClockSkew = 0;
+
+// Click feedback + double-click guard: while an async action runs, its
+// button is disabled (visually dimmed, clicks ignored) and re-enabled
+// when the action settles. The polling timer calls the raw functions,
+// never a guarded handler, so a stuck request cannot stall polling.
+function guardButton(btn, fn) {
+  return async function () {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try { await fn.apply(null, arguments); } finally { btn.disabled = false; }
+  };
+}
 
 const I18N = {
   zh: {
@@ -373,10 +394,12 @@ function fmtTime(iso) { const d = new Date(iso); if (isNaN(d)) return "—"; con
 function updateStatusBar() {
   const el = $("statusText"); if (!el) return;
   let secs = "—", last = "—";
-  if (lastRoundAt) {
+  if (lastRoundAt && !allPaused) {
     last = fmtTime(lastRoundAt);
-    const remain = Math.ceil((lastRoundAt.getTime() + Number($("intervalSelect").value) - Date.now()) / 1000);
+    const remain = Math.ceil((lastRoundAt.getTime() + pollIntervalMs - (Date.now() + serverClockSkew)) / 1000);
     secs = String(Math.max(0, remain));
+  } else if (lastRoundAt) {
+    last = fmtTime(lastRoundAt);
   }
   const head = allPaused ? t("allPausedStatus") : t("running");
   el.textContent = head + " · " + t("nextRound") + " " + secs + " " + t("sec") + " · " + t("lastRoundShort") + " " + last + " · " + t("degraded") + " " + lastCounts.degraded + " · " + t("unknown") + " " + lastCounts.unknown;
@@ -475,7 +498,7 @@ $("pwdBtn").addEventListener("click", (e) => { e.stopPropagation(); $("pwdPanel"
 $("pwdCloseBtn").addEventListener("click", closePwdPanel);
 $("pwdOverlay").addEventListener("click", closePwdPanel);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePwdPanel(); });
-$("pwdUnlockBtn").addEventListener("click", async () => {
+$("pwdUnlockBtn").addEventListener("click", guardButton($("pwdUnlockBtn"), async () => {
   const pw = $("pwdPassword").value;
   $("pwdHint").textContent = "";
   try {
@@ -483,13 +506,13 @@ $("pwdUnlockBtn").addEventListener("click", async () => {
     try { sessionStorage.setItem(AUTH_KEY, pw); } catch (e) {}
     authState.authed = true; $("pwdPassword").value = ""; renderPwdPanel(); closePwdPanel();
   } catch (err) { $("pwdHint").textContent = t("authWrong"); }
-});
+}));
 $("pwdPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pwdUnlockBtn").click(); });
 $("pwdLockBtn").addEventListener("click", () => {
   try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
   authState.authed = false; renderPwdPanel();
 });
-$("pwdSetupBtn").addEventListener("click", async () => {
+$("pwdSetupBtn").addEventListener("click", guardButton($("pwdSetupBtn"), async () => {
   const a = $("pwdNewPassword").value, b = $("pwdConfirmPassword").value;
   const hint = $("pwdSetupHint"); hint.textContent = "";
   if (a.length < 4) { hint.textContent = t("authTooShort"); return; }
@@ -499,9 +522,9 @@ $("pwdSetupBtn").addEventListener("click", async () => {
     try { sessionStorage.setItem(AUTH_KEY, a); } catch (e) {}
     authState.passwordSet = true; authState.authed = true; renderPwdPanel(); closePwdPanel();
   } catch (err) { hint.textContent = err.message; }
-});
+}));
 $("pwdChangeBtn").addEventListener("click", () => { const row = $("pwdChangeRow"); row.style.display = row.style.display === "none" ? "flex" : "none"; });
-$("pwdChangeSaveBtn").addEventListener("click", async () => {
+$("pwdChangeSaveBtn").addEventListener("click", guardButton($("pwdChangeSaveBtn"), async () => {
   const a = $("pwdChangePassword").value, b = $("pwdChangeConfirm").value;
   const hint = $("pwdChangeHint"); hint.textContent = "";
   if (a.length < 4) { hint.textContent = t("authTooShort"); return; }
@@ -511,7 +534,7 @@ $("pwdChangeSaveBtn").addEventListener("click", async () => {
     try { sessionStorage.setItem(AUTH_KEY, a); } catch (e) {}
     $("pwdChangeRow").style.display = "none"; hint.textContent = t("authSaved");
   } catch (err) { hint.textContent = err.message; }
-});
+}));
 
 function applyBackground(bg) {
   const backdrop = $("backdrop");
@@ -563,10 +586,13 @@ function render() {
       '<button type="button" class="danger" data-act="delete">' + t("del") + '</button>' +
       "</div>" +
       '<div class="channel-details" hidden><pre>' + esc(channels) + "</pre></div>";
-    card.querySelector('[data-act="check"]').addEventListener("click", () => checkOne(p.domain));
+    const checkBtn = card.querySelector('[data-act="check"]');
+    const pauseBtn = card.querySelector('[data-act="pause"]');
+    const deleteBtn = card.querySelector('[data-act="delete"]');
+    checkBtn.addEventListener("click", guardButton(checkBtn, () => checkOne(p.domain)));
     card.querySelector('[data-act="details"]').addEventListener("click", () => { const d = card.querySelector(".channel-details"); d.hidden = !d.hidden; });
-    card.querySelector('[data-act="pause"]').addEventListener("click", () => togglePause(p.domain, !p.paused));
-    card.querySelector('[data-act="delete"]').addEventListener("click", async () => { if (confirm(t("confirmDelete") + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } });
+    pauseBtn.addEventListener("click", guardButton(pauseBtn, () => togglePause(p.domain, !p.paused)));
+    deleteBtn.addEventListener("click", guardButton(deleteBtn, async () => { if (confirm(t("confirmDelete") + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } }));
     grid.appendChild(card);
   });
 }
@@ -584,7 +610,6 @@ function recordEvents(list) {
     li.textContent = new Date(ev.at).toLocaleString() + ": " + ev.domain + " " + statusLabel(ev.from) + " → " + statusLabel(ev.to);
     el.prepend(li);
   });
-  lastRoundAt = new Date(); updateStatusBar();
 }
 
 async function refresh() {
@@ -596,33 +621,46 @@ async function refresh() {
     if (prevStatus[p.domain] && prevStatus[p.domain] !== p.status) events.push({ domain: p.domain, from: prevStatus[p.domain], to: p.status, at: p.lastCheckAt || new Date().toISOString() });
   });
   prevStatus = next; probes = data.probes;
+  // Server state is the single source of truth for the schedule: the
+  // round interval, the clock skew, and whether every probe is paused
+  // all come from here, so every open tab shows the same countdown.
+  if (data.serverNow) serverClockSkew = new Date(data.serverNow).getTime() - Date.now();
+  if (typeof data.pollIntervalMs === "number" && data.pollIntervalMs > 0) {
+    pollIntervalMs = data.pollIntervalMs;
+    if (String(pollIntervalMs) !== $("intervalSelect").value) $("intervalSelect").value = String(pollIntervalMs);
+  }
+  allPaused = probes.length > 0 && probes.every((p) => p.paused);
+  $("pauseAllBtn").textContent = allPaused ? t("resumeAll") : t("pauseAll");
   const times = data.probes.map((p) => p.lastCheckAt ? new Date(p.lastCheckAt).getTime() : 0).filter(Boolean);
   if (times.length) lastRoundAt = new Date(Math.max.apply(null, times));
   render(); recordEvents([...(data.events || []), ...events]);
 }
 
-async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ domain }) }); recordEvents(d.events || []); await refresh(); }
-async function checkAll() { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({}) }); recordEvents(d.events || []); await refresh(); }
+async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ domain, intervalMs: Number($("intervalSelect").value) }) }); recordEvents(d.events || []); await refresh(); }
+async function checkAll(force) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ force: !!force, intervalMs: Number($("intervalSelect").value) }) }); recordEvents(d.events || []); await refresh(); }
 async function togglePause(domain, paused) { await api("/api/probes/pause", { method: "POST", body: JSON.stringify({ domain, paused }) }); await refresh(); }
 
 function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(checkAll, Number($("intervalSelect").value));
+  pollIntervalMs = Number($("intervalSelect").value);
+  // Timer rounds are due-gated server-side: if a Cron round just ran,
+  // this tick is a no-op instead of a second count for the same round.
+  pollTimer = setInterval(() => checkAll(false), pollIntervalMs);
 }
-$("intervalSelect").addEventListener("change", startPolling);
-$("addBtn").addEventListener("click", async () => {
+$("intervalSelect").addEventListener("change", () => { startPolling(); checkAll(false); });
+$("addBtn").addEventListener("click", guardButton($("addBtn"), async () => {
   const v = $("domainInput").value.trim(); if (!v) return;
   const d = await api("/api/probes", { method: "POST", body: JSON.stringify({ domains: v }) });
   if (d.invalid && d.invalid.length) alert(t("couldNotAdd") + d.invalid.join(", "));
-  $("domainInput").value = ""; await refresh(); await checkAll();
-});
+  $("domainInput").value = ""; await refresh(); await checkAll(true);
+}));
 $("domainInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("addBtn").click(); });
-$("checkAllBtn").addEventListener("click", checkAll);
-$("pauseAllBtn").addEventListener("click", async () => {
-  allPaused = !allPaused;
-  await api("/api/probes/pause-all", { method: "POST", body: JSON.stringify({ paused: allPaused }) });
-  $("pauseAllBtn").textContent = allPaused ? t("resumeAll") : t("pauseAll"); await refresh();
-});
+$("checkAllBtn").addEventListener("click", guardButton($("checkAllBtn"), () => checkAll(true)));
+$("pauseAllBtn").addEventListener("click", guardButton($("pauseAllBtn"), async () => {
+  const paused = !allPaused;
+  await api("/api/probes/pause-all", { method: "POST", body: JSON.stringify({ paused }) });
+  await refresh();
+}));
 
 // Background overlay panel: absolute popup, never shifts layout.
 const bgPanel = $("bgPanel"), bgBtn = $("bgBtn"), bgOverlay = $("bgOverlay");
@@ -647,12 +685,12 @@ $("bgFile").addEventListener("change", async (e) => {
   reader.onload = async () => { try { applyBackground(await api("/api/background", { method: "POST", body: JSON.stringify({ dataUrl: reader.result }) })); } catch (err) { alert(err.message); } };
   reader.readAsDataURL(f);
 });
-$("bgUrlBtn").addEventListener("click", async () => {
+$("bgUrlBtn").addEventListener("click", guardButton($("bgUrlBtn"), async () => {
   const url = $("bgUrl").value.trim(); if (!url) return;
   try { applyBackground(await api("/api/background", { method: "POST", body: JSON.stringify({ url }) })); }
   catch (err) { alert(err.message); }
-});
-$("bgResetBtn").addEventListener("click", async () => { applyBackground(await api("/api/background/reset", { method: "POST", body: JSON.stringify({}) })); });
+}));
+$("bgResetBtn").addEventListener("click", guardButton($("bgResetBtn"), async () => { applyBackground(await api("/api/background/reset", { method: "POST", body: JSON.stringify({}) })); }));
 
 function toggleAlertFields() {
   const type = $("alertTypeSelect").value;
@@ -712,7 +750,7 @@ async function loadAlertSettings() {
 $("alertEditBtn").addEventListener("click", showAlertForm);
 
 $("alertTypeSelect").addEventListener("change", toggleAlertFields);
-$("alertSaveBtn").addEventListener("click", async () => {
+$("alertSaveBtn").addEventListener("click", guardButton($("alertSaveBtn"), async () => {
   const type = $("alertTypeSelect").value;
   const body = { type };
   if (type === "telegram") { body.botToken = $("alertBotToken").value; body.chatId = $("alertChatId").value; }
@@ -723,15 +761,15 @@ $("alertSaveBtn").addEventListener("click", async () => {
     $("alertBotToken").value = "";
     loadAlertSettings();
   } catch (err) { $("alertStatusHint").textContent = t("alertFailed") + err.message; }
-});
+}));
 async function sendTestAlert() {
   try {
     await api("/api/alerts/test", { method: "POST", body: JSON.stringify({}) });
     $("alertStatusHint").textContent = t("alertTestOk");
   } catch (err) { $("alertStatusHint").textContent = t("alertTestFail") + err.message; }
 }
-$("alertTestBtn").addEventListener("click", sendTestAlert);
-$("alertSummaryTestBtn").addEventListener("click", sendTestAlert);
+$("alertTestBtn").addEventListener("click", guardButton($("alertTestBtn"), sendTestAlert));
+$("alertSummaryTestBtn").addEventListener("click", guardButton($("alertSummaryTestBtn"), sendTestAlert));
 
 function applyLang() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
@@ -794,7 +832,7 @@ applyLang();
 loadAlertSettings();
 loadAuthStatus();
 setInterval(updateStatusBar, 1000);
-loadBackground().then(async () => { await refresh(); await checkAll(); startPolling(); });
+loadBackground().then(async () => { await refresh(); await checkAll(false); startPolling(); });
 </script>
 </body>
 </html>

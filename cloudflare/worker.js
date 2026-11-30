@@ -72,6 +72,16 @@ function normalizeBackground(raw) {
 // D1's free plan allows 100,000 rows written/day, so every probe
 // round persists immediately, unlike KV's 1,000 writes/day.
 
+function clampIntervalMs(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 30000;
+  return Math.min(300000, Math.max(10000, Math.round(n)));
+}
+
+async function saveSettings(env, settings) {
+  await dbPut(env, "settings", JSON.stringify(settings));
+}
+
 async function loadState(env) {
   const byKey = {};
   try {
@@ -103,6 +113,7 @@ async function loadState(env) {
     passwordSalt = byKey["admin-password-salt"] || null;
     passwordHash = byKey["admin-password-hash"] || null;
   }
+  const settingsRaw = parse("settings");
   const seeded = probesRaw === null;
   return {
     probes: normalizeProbes(probesRaw),
@@ -113,6 +124,7 @@ async function loadState(env) {
     passwordSet: !!(passwordSalt && passwordHash),
     passwordSalt,
     passwordHash,
+    pollIntervalMs: clampIntervalMs(settingsRaw && settingsRaw.pollIntervalMs),
     seeded,
   };
 }
@@ -477,6 +489,30 @@ async function runProbeRound(state, domains) {
   return { results, events };
 }
 
+// One round scheduler for every trigger (page timer, manual button,
+// Cron). A non-forced round runs only when the configured interval has
+// elapsed since the last round, so page polling and the 1-minute Cron
+// can never double-count the same round, and the displayed countdown
+// (last round + interval) always matches reality. Forced rounds
+// (manual check buttons, first check after adding a probe) always run.
+function lastRoundMs(state) {
+  let latest = 0;
+  for (const p of state.probes) {
+    const t = p.lastCheckAt ? Date.parse(p.lastCheckAt) : 0;
+    if (t > latest) latest = t;
+  }
+  return latest;
+}
+
+async function runDueRound(env, state, domains, force) {
+  if (!force && Date.now() - lastRoundMs(state) < state.pollIntervalMs) {
+    return { results: [], events: [], skipped: true };
+  }
+  const out = await runProbeRound(state, domains);
+  if (out.results.length) await saveProbes(env, state.probes);
+  return { ...out, skipped: false };
+}
+
 function publicProbe(p) {
   return {
     domain: p.domain,
@@ -687,7 +723,7 @@ export default {
       }
 
       if (pathname === "/api/probes" && request.method === "GET") {
-        return jsonResponse({ probes: publicProbes(state), events: state.events });
+        return jsonResponse({ probes: publicProbes(state), events: state.events, serverNow: new Date().toISOString(), pollIntervalMs: state.pollIntervalMs });
       }
 
       if (pathname === "/api/probes" && request.method === "POST") {
@@ -737,14 +773,24 @@ export default {
 
       if (pathname === "/api/probes/check" && request.method === "POST") {
         const body = await readJsonBody(request);
+        if (body.intervalMs !== undefined) {
+          const iv = clampIntervalMs(body.intervalMs);
+          if (iv !== state.pollIntervalMs) {
+            state.pollIntervalMs = iv;
+            await saveSettings(env, { pollIntervalMs: iv });
+          }
+        }
         const domains = body.domain ? [normalizeDomain(body.domain)].filter(Boolean) : null;
-        const { results, events } = await runProbeRound(state, domains);
-        await saveProbes(env, state.probes);
+        // A single-probe check is an explicit button click: always run.
+        // A full check runs only when due, unless the caller forces it
+        // (the 立即巡检 button / first check after adding a probe).
+        const force = body.force === true || !!body.domain;
+        const { results, events, skipped } = await runDueRound(env, state, domains, force);
         if (events.length) {
           appendEvents(state, events);
           await saveEvents(env, state.events);
         }
-        return jsonResponse({ results, events, probes: publicProbes(state) });
+        return jsonResponse({ results, events, skipped, probes: publicProbes(state) });
       }
 
       if (pathname === "/api/background" && request.method === "GET") {
@@ -790,8 +836,7 @@ export default {
       if (!env.PROBE_DB) return;
       const state = await loadState(env);
       await ensureDailyReset(env, state);
-      const { events } = await runProbeRound(state, null);
-      await saveProbes(env, state.probes);
+      const { events } = await runDueRound(env, state, null, false);
       if (events.length) {
         appendEvents(state, events);
         await saveEvents(env, state.events);
