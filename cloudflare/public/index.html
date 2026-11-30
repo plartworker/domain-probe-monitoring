@@ -82,8 +82,8 @@ label { font-size: 1rem; }
 .history span.online { background: #22c55e; } .history span.degraded { background: #f59e0b; }
 .history span.offline { background: #ef4444; } .history span.unknown { background: #9ca3af; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-details { margin-top: 8px; font-size: 0.929rem; }
-details pre { white-space: pre-wrap; word-break: break-all; background: rgba(255,255,255,.85); border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; }
+.channel-details { margin-top: 8px; font-size: 0.929rem; }
+.channel-details pre { white-space: pre-wrap; word-break: break-all; background: rgba(255,255,255,.85); border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; }
 #events { padding: 10px 12px; margin-top: 8px; }
 #events ul { margin: 8px 0 0; padding-left: 18px; }
 #events li { font-size: 1rem; margin-bottom: 6px; }
@@ -363,9 +363,9 @@ function render() {
       '<button type="button" data-act="pause">' + (p.paused ? t("resume") : t("pause")) + "</button>" +
       '<button type="button" class="danger" data-act="delete">' + t("del") + '</button>' +
       "</div>" +
-      '<details><summary>' + t("channelDetails") + '</summary><pre>' + esc(channels) + "</pre></details>";
+      '<div class="channel-details" hidden><pre>' + esc(channels) + "</pre></div>";
     card.querySelector('[data-act="check"]').addEventListener("click", () => checkOne(p.domain));
-    card.querySelector('[data-act="details"]').addEventListener("click", () => { const d = card.querySelector("details"); d.open = !d.open; });
+    card.querySelector('[data-act="details"]').addEventListener("click", () => { const d = card.querySelector(".channel-details"); d.hidden = !d.hidden; });
     card.querySelector('[data-act="pause"]').addEventListener("click", () => togglePause(p.domain, !p.paused));
     card.querySelector('[data-act="delete"]').addEventListener("click", async () => { if (confirm(t("confirmDelete") + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } });
     grid.appendChild(card);

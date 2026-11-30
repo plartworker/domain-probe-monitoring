@@ -42,6 +42,11 @@ function clampBrightness(v) {
   return Math.min(200, Math.max(60, Math.round(n)));
 }
 
+// Check counts reset to zero at midnight (Asia/Shanghai) each day.
+function todayKey() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
 function normalizeProbes(raw) {
   if (!Array.isArray(raw) || raw.length === 0) return seedProbes();
   const probes = raw.map((p) => ({ ...newProbe(p.domain), ...p, history: Array.isArray(p.history) ? p.history.slice(-40) : [] }));
@@ -67,6 +72,7 @@ async function loadState(env) {
   const kv = env.PROBE_KV;
   let probesRaw = null;
   let backgroundRaw = null;
+  let countDate = null;
   try {
     const probesText = await kv.get("probes", "text");
     if (probesText) probesRaw = JSON.parse(probesText);
@@ -79,16 +85,26 @@ async function loadState(env) {
   } catch {
     backgroundRaw = null;
   }
+  try {
+    countDate = await kv.get("count-date", "text");
+  } catch {
+    countDate = null;
+  }
   const seeded = probesRaw === null;
   return {
     probes: normalizeProbes(probesRaw),
     background: normalizeBackground(backgroundRaw),
+    countDate,
     seeded,
   };
 }
 
 async function saveProbes(env, probes) {
   await env.PROBE_KV.put("probes", JSON.stringify(probes));
+}
+
+async function saveCountDate(env, date) {
+  await env.PROBE_KV.put("count-date", date);
 }
 
 async function saveBackground(env, background) {
@@ -423,6 +439,16 @@ export default {
       }
 
       const state = await loadState(env);
+      // Daily reset: check counts go back to zero at midnight
+      // (Asia/Shanghai). Checked lazily on every request, so the reset
+      // lands within one poll interval after midnight.
+      const today = todayKey();
+      if (state.countDate !== today) {
+        state.probes.forEach((p) => { p.checkCount = 0; });
+        await saveProbes(env, state.probes);
+        await saveCountDate(env, today);
+        state.countDate = today;
+      }
       // Persist the seeded defaults on first use so later requests
       // see the same list even if KV was previously empty.
       if (state.seeded) await saveProbes(env, state.probes);

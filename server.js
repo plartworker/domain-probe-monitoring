@@ -14,6 +14,7 @@ const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, "data");
 const PROBES_FILE = path.join(DATA_DIR, "probes.json");
 const BACKGROUND_FILE = path.join(DATA_DIR, "background.json");
+const DAILY_COUNT_FILE = path.join(DATA_DIR, "daily-count.json");
 
 const PRESETS = ["doc.hidns.vip", "google.com", "github.com", "cloudflare.com", "baidu.com"];
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
@@ -86,6 +87,23 @@ function clampBrightness(v) {
 
 function persistProbes() { saveJson(PROBES_FILE, probes); }
 function persistBackground() { saveJson(BACKGROUND_FILE, background); }
+
+// Check counts reset to zero at midnight (Asia/Shanghai) each day.
+// Checked lazily on every API request, so the reset lands within one
+// poll interval after midnight even for a long-running process.
+function todayKey() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+let countDate = loadJson(DAILY_COUNT_FILE, null);
+function maybeResetDailyCounts() {
+  const today = todayKey();
+  if (countDate && countDate.date === today) return;
+  probes.forEach((p) => { p.checkCount = 0; });
+  countDate = { date: today };
+  persistProbes();
+  saveJson(DAILY_COUNT_FILE, countDate);
+}
+maybeResetDailyCounts();
 
 // ---------- DNS-over-HTTPS ----------
 
@@ -372,6 +390,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     const pathname = url.pathname;
+    if (pathname.startsWith("/api/")) maybeResetDailyCounts();
 
     if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
       const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
