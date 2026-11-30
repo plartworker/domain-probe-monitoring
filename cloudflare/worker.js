@@ -1,9 +1,10 @@
 // Domain Probe Monitoring — Cloudflare Worker version.
 // ES module Worker. No Node APIs, no fs, no Buffer.
-// Persistence via the PROBE_KV binding (keys: "probes", "background").
-// The Node version in the repository root is unchanged and uses
-// data/*.json files instead; this Worker is a separate deployment
-// target with the same /api/* JSON shapes and the same probe logic.
+// Persistence via the PROBE_DB binding (a Cloudflare D1 database,
+// table kv_store with key/value text columns). The Node version in
+// the repository root is unchanged and uses data/*.json files
+// instead; this Worker is a separate deployment target with the
+// same /api/* JSON shapes and the same probe logic.
 // This is NOT an export of the hosted Muse artifact; it was rebuilt
 // from the described behaviour. See cloudflare/README.md.
 
@@ -65,66 +66,42 @@ function normalizeBackground(raw) {
   };
 }
 
-// ---------- KV helpers ----------
-// env.PROBE_KV is a Workers KV namespace. Values are stored as JSON text.
+// ---------- D1 helpers ----------
+// env.PROBE_DB is a D1 database. All state lives in one key/value
+// table (kv_store), one row per key, values stored as JSON text.
+// D1's free plan allows 100,000 rows written/day, so every probe
+// round persists immediately, unlike KV's 1,000 writes/day.
 
 async function loadState(env) {
-  const kv = env.PROBE_KV;
-  let probesRaw = null;
-  let backgroundRaw = null;
-  let countDate = null;
+  const byKey = {};
   try {
-    const probesText = await kv.get("probes", "text");
-    if (probesText) probesRaw = JSON.parse(probesText);
+    const rows = await env.PROBE_DB.prepare("SELECT key, value FROM kv_store").all();
+    for (const row of (rows && rows.results) || []) byKey[row.key] = row.value;
   } catch {
-    probesRaw = null;
+    // Empty/missing table: fall through with defaults.
   }
-  try {
-    const backgroundText = await kv.get("background", "text");
-    if (backgroundText) backgroundRaw = JSON.parse(backgroundText);
-  } catch {
-    backgroundRaw = null;
-  }
-  try {
-    countDate = await kv.get("count-date", "text");
-  } catch {
-    countDate = null;
-  }
-  let eventsRaw = null;
-  let alertRaw = null;
-  try {
-    const eventsText = await kv.get("events", "text");
-    if (eventsText) eventsRaw = JSON.parse(eventsText);
-  } catch {
-    eventsRaw = null;
-  }
-  try {
-    const alertText = await kv.get("alert-settings", "text");
-    if (alertText) alertRaw = JSON.parse(alertText);
-  } catch {
-    alertRaw = null;
-  }
+  const parse = (key) => {
+    try {
+      return byKey[key] ? JSON.parse(byKey[key]) : null;
+    } catch {
+      return null;
+    }
+  };
+  const probesRaw = parse("probes");
+  const backgroundRaw = parse("background");
+  const countDate = byKey["count-date"] || null;
+  const eventsRaw = parse("events");
+  const alertRaw = parse("alert-settings");
   let passwordSalt = null;
   let passwordHash = null;
-  try {
-    const pwText = await kv.get("admin-password", "text");
-    if (pwText) {
-      const pw = JSON.parse(pwText);
-      passwordSalt = pw.salt || null;
-      passwordHash = pw.hash || null;
-    }
-  } catch {
-    passwordSalt = null;
-    passwordHash = null;
+  const pw = parse("admin-password");
+  if (pw) {
+    passwordSalt = pw.salt || null;
+    passwordHash = pw.hash || null;
   }
   if (!passwordSalt || !passwordHash) {
-    try {
-      passwordSalt = await kv.get("admin-password-salt", "text");
-      passwordHash = await kv.get("admin-password-hash", "text");
-    } catch {
-      passwordSalt = null;
-      passwordHash = null;
-    }
+    passwordSalt = byKey["admin-password-salt"] || null;
+    passwordHash = byKey["admin-password-hash"] || null;
   }
   const seeded = probesRaw === null;
   return {
@@ -140,7 +117,7 @@ async function loadState(env) {
   };
 }
 
-// Management password: salted SHA-256, stored as hex in KV. The
+// Management password: salted SHA-256, stored as hex in D1. The
 // plaintext password is never stored. Viewing (GET) stays open; every
 // change (POST) requires the password.
 async function sha256Hex(text) {
@@ -158,54 +135,32 @@ function requestPassword(request) {
   return request.headers.get("x-probe-password") || "";
 }
 
+async function dbPut(env, key, value) {
+  await env.PROBE_DB.prepare(
+    "INSERT INTO kv_store (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).bind(key, value).run();
+}
+
 async function savePassword(env, password) {
   const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const hash = await sha256Hex(salt + ":" + password);
-  // One single put: the free KV plan allows only 1,000 writes/day.
-  await env.PROBE_KV.put("admin-password", JSON.stringify({ salt, hash }));
+  await dbPut(env, "admin-password", JSON.stringify({ salt, hash }));
 }
 
 async function saveProbes(env, probes) {
-  await env.PROBE_KV.put("probes", JSON.stringify(probes));
-}
-
-// KV writes are scarce: the free plan allows only 1,000 writes/day,
-// while probe rounds run every minute (cron) plus every poll while the
-// page is open. Persisting every round exhausts the budget, after
-// which nothing can write at all (not even the password). So a round
-// persists only when a probe's status changed, or at least 5 minutes
-// passed since the last persisted round. User actions (add, remove,
-// pause) always persist immediately.
-const PERSIST_INTERVAL_MS = 5 * 60 * 1000;
-function probeStatusSignature(probes) {
-  return probes.map((p) => p.domain + ":" + p.status).join(",");
-}
-function lastCheckMs(probes) {
-  let m = 0;
-  for (const p of probes) {
-    const t = p.lastCheckAt ? Date.parse(p.lastCheckAt) : 0;
-    if (t > m) m = t;
-  }
-  return m;
-}
-function shouldPersistProbes(state, prevSignature, prevLastCheckMs) {
-  if (probeStatusSignature(state.probes) !== prevSignature) return true;
-  return Date.now() - prevLastCheckMs >= PERSIST_INTERVAL_MS;
-}
-async function maybeSaveProbes(env, state, prevSignature, prevLastCheckMs) {
-  if (shouldPersistProbes(state, prevSignature, prevLastCheckMs)) await saveProbes(env, state.probes);
+  await dbPut(env, "probes", JSON.stringify(probes));
 }
 
 async function saveCountDate(env, date) {
-  await env.PROBE_KV.put("count-date", date);
+  await dbPut(env, "count-date", date);
 }
 
 async function saveEvents(env, events) {
-  await env.PROBE_KV.put("events", JSON.stringify(events.slice(0, 50)));
+  await dbPut(env, "events", JSON.stringify(events.slice(0, 50)));
 }
 
 async function saveAlertSettings(env, settings) {
-  await env.PROBE_KV.put("alert-settings", JSON.stringify(settings));
+  await dbPut(env, "alert-settings", JSON.stringify(settings));
 }
 
 function normalizeAlertSettings(raw) {
@@ -326,7 +281,7 @@ async function sendAlerts(env, settings, events) {
 }
 
 async function saveBackground(env, background) {
-  await env.PROBE_KV.put("background", JSON.stringify(background));
+  await dbPut(env, "background", JSON.stringify(background));
 }
 
 // ---------- DNS-over-HTTPS ----------
@@ -652,8 +607,8 @@ export default {
         return jsonResponse({ error: "Not found" }, 404);
       }
 
-      if (!env.PROBE_KV) {
-        return jsonResponse({ error: "PROBE_KV binding is not configured" }, 500);
+      if (!env.PROBE_DB) {
+        return jsonResponse({ error: "PROBE_DB binding is not configured" }, 500);
       }
 
       const state = await loadState(env);
@@ -662,7 +617,7 @@ export default {
       // lands within one poll interval after midnight.
       await ensureDailyReset(env, state);
       // Persist the seeded defaults on first use so later requests
-      // see the same list even if KV was previously empty.
+      // see the same list even if D1 was previously empty.
       if (state.seeded) await saveProbes(env, state.probes);
 
       // Auth: viewing (GET) is open so anyone with the link can watch;
@@ -783,10 +738,8 @@ export default {
       if (pathname === "/api/probes/check" && request.method === "POST") {
         const body = await readJsonBody(request);
         const domains = body.domain ? [normalizeDomain(body.domain)].filter(Boolean) : null;
-        const prevSignature = probeStatusSignature(state.probes);
-        const prevLastCheckMs = lastCheckMs(state.probes);
         const { results, events } = await runProbeRound(state, domains);
-        await maybeSaveProbes(env, state, prevSignature, prevLastCheckMs);
+        await saveProbes(env, state.probes);
         if (events.length) {
           appendEvents(state, events);
           await saveEvents(env, state.events);
@@ -831,16 +784,14 @@ export default {
   // Cron Trigger: background probing even when nobody has the page
   // open. Runs every minute (see [triggers] in wrangler.toml and the
   // schedules set by the deploy script). Status changes are stored
-  // in KV and alerted from here only, so a transition alerts once.
+  // in D1 and alerted from here only, so a transition alerts once.
   async scheduled(event, env, ctx) {
     try {
-      if (!env.PROBE_KV) return;
+      if (!env.PROBE_DB) return;
       const state = await loadState(env);
       await ensureDailyReset(env, state);
-      const prevSignature = probeStatusSignature(state.probes);
-      const prevLastCheckMs = lastCheckMs(state.probes);
       const { events } = await runProbeRound(state, null);
-      await maybeSaveProbes(env, state, prevSignature, prevLastCheckMs);
+      await saveProbes(env, state.probes);
       if (events.length) {
         appendEvents(state, events);
         await saveEvents(env, state.events);

@@ -1,12 +1,16 @@
-# KV namespace id for the live deployment (domain-probe-monitoring-probe-kv).
-# Recreate with:  wrangler kv namespace create PROBE_KV
+# D1 database for the live deployment (domain-probe-monitoring).
+# Created via the Cloudflare API (the direct API token has no D1 scope;
+# the database was created through the system Cloudflare connector).
+# Table kv_store (key TEXT PRIMARY KEY, value TEXT) holds all state;
+# the data was migrated from the old KV namespace (see README.md).
+# The old KV namespace (0068fdd24dd947c6b6f9fc778d5d356a) is no longer used.
 
 name = "domain-probe-monitoring"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 
-kv_namespaces = [
-  { binding = "PROBE_KV", id = "0068fdd24dd947c6b6f9fc778d5d356a" },
+d1_databases = [
+  { binding = "PROBE_DB", database_name = "domain-probe-monitoring", database_id = "1359db59-9b0a-4a4f-a43d-233ec52baf23" },
 ]
 
 # Background probing: the scheduled() handler runs every minute even
