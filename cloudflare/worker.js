@@ -114,6 +114,24 @@ async function loadState(env) {
     passwordHash = byKey["admin-password-hash"] || null;
   }
   const settingsRaw = parse("settings");
+  // Self-hosted default background: the image lives in D1 as base64
+  // chunks (default-bg-0, default-bg-1, ...) so no single value is
+  // huge; a legacy single-row default-background is also accepted.
+  // When present, the page never fetches the external default URL.
+  let defaultBackground = null;
+  if (byKey["default-background"]) {
+    defaultBackground = byKey["default-background"];
+  } else {
+    // Chunks count only when the manifest row (written last by the
+    // seeder) matches: a partial seed must fall back to the external
+    // URL instead of serving a truncated image.
+    const parts = [];
+    for (let i = 0; byKey["default-bg-" + i] !== undefined; i++) parts.push(byKey["default-bg-" + i]);
+    if (parts.length && byKey["default-bg-count"] === String(parts.length)) {
+      defaultBackground = parts.join("");
+    }
+  }
+  if (defaultBackground && !defaultBackground.startsWith("data:image/")) defaultBackground = null;
   const seeded = probesRaw === null;
   return {
     probes: normalizeProbes(probesRaw),
@@ -125,6 +143,7 @@ async function loadState(env) {
     passwordSalt,
     passwordHash,
     pollIntervalMs: clampIntervalMs(settingsRaw && settingsRaw.pollIntervalMs),
+    defaultBackground,
     seeded,
   };
 }
@@ -594,12 +613,13 @@ async function setBackgroundFromUrl(state, urlString) {
 
 function backgroundResponse(state) {
   const background = state.background;
+  const fallback = state.defaultBackground || DEFAULT_BACKGROUND_URL;
   return {
-    imageUrl: background.isCustom ? background.imageUrl : DEFAULT_BACKGROUND_URL,
+    imageUrl: background.isCustom ? background.imageUrl : fallback,
     sourceUrl: background.sourceUrl,
     brightness: background.brightness,
     isCustom: background.isCustom,
-    defaultUrl: DEFAULT_BACKGROUND_URL,
+    defaultUrl: fallback,
   };
 }
 
