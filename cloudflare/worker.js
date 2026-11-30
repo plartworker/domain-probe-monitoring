@@ -107,11 +107,24 @@ async function loadState(env) {
   let passwordSalt = null;
   let passwordHash = null;
   try {
-    passwordSalt = await kv.get("admin-password-salt", "text");
-    passwordHash = await kv.get("admin-password-hash", "text");
+    const pwText = await kv.get("admin-password", "text");
+    if (pwText) {
+      const pw = JSON.parse(pwText);
+      passwordSalt = pw.salt || null;
+      passwordHash = pw.hash || null;
+    }
   } catch {
     passwordSalt = null;
     passwordHash = null;
+  }
+  if (!passwordSalt || !passwordHash) {
+    try {
+      passwordSalt = await kv.get("admin-password-salt", "text");
+      passwordHash = await kv.get("admin-password-hash", "text");
+    } catch {
+      passwordSalt = null;
+      passwordHash = null;
+    }
   }
   const seeded = probesRaw === null;
   return {
@@ -148,12 +161,39 @@ function requestPassword(request) {
 async function savePassword(env, password) {
   const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const hash = await sha256Hex(salt + ":" + password);
-  await env.PROBE_KV.put("admin-password-salt", salt);
-  await env.PROBE_KV.put("admin-password-hash", hash);
+  // One single put: the free KV plan allows only 1,000 writes/day.
+  await env.PROBE_KV.put("admin-password", JSON.stringify({ salt, hash }));
 }
 
 async function saveProbes(env, probes) {
   await env.PROBE_KV.put("probes", JSON.stringify(probes));
+}
+
+// KV writes are scarce: the free plan allows only 1,000 writes/day,
+// while probe rounds run every minute (cron) plus every poll while the
+// page is open. Persisting every round exhausts the budget, after
+// which nothing can write at all (not even the password). So a round
+// persists only when a probe's status changed, or at least 5 minutes
+// passed since the last persisted round. User actions (add, remove,
+// pause) always persist immediately.
+const PERSIST_INTERVAL_MS = 5 * 60 * 1000;
+function probeStatusSignature(probes) {
+  return probes.map((p) => p.domain + ":" + p.status).join(",");
+}
+function lastCheckMs(probes) {
+  let m = 0;
+  for (const p of probes) {
+    const t = p.lastCheckAt ? Date.parse(p.lastCheckAt) : 0;
+    if (t > m) m = t;
+  }
+  return m;
+}
+function shouldPersistProbes(state, prevSignature, prevLastCheckMs) {
+  if (probeStatusSignature(state.probes) !== prevSignature) return true;
+  return Date.now() - prevLastCheckMs >= PERSIST_INTERVAL_MS;
+}
+async function maybeSaveProbes(env, state, prevSignature, prevLastCheckMs) {
+  if (shouldPersistProbes(state, prevSignature, prevLastCheckMs)) await saveProbes(env, state.probes);
 }
 
 async function saveCountDate(env, date) {
@@ -743,8 +783,10 @@ export default {
       if (pathname === "/api/probes/check" && request.method === "POST") {
         const body = await readJsonBody(request);
         const domains = body.domain ? [normalizeDomain(body.domain)].filter(Boolean) : null;
+        const prevSignature = probeStatusSignature(state.probes);
+        const prevLastCheckMs = lastCheckMs(state.probes);
         const { results, events } = await runProbeRound(state, domains);
-        await saveProbes(env, state.probes);
+        await maybeSaveProbes(env, state, prevSignature, prevLastCheckMs);
         if (events.length) {
           appendEvents(state, events);
           await saveEvents(env, state.events);
@@ -795,8 +837,10 @@ export default {
       if (!env.PROBE_KV) return;
       const state = await loadState(env);
       await ensureDailyReset(env, state);
+      const prevSignature = probeStatusSignature(state.probes);
+      const prevLastCheckMs = lastCheckMs(state.probes);
       const { events } = await runProbeRound(state, null);
-      await saveProbes(env, state.probes);
+      await maybeSaveProbes(env, state, prevSignature, prevLastCheckMs);
       if (events.length) {
         appendEvents(state, events);
         await saveEvents(env, state.events);

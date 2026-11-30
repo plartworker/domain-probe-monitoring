@@ -6,7 +6,9 @@ This directory is the Cloudflare Workers deployment of the project. The Node.js 
 
 Background probing and alerts (Worker only): a Cron Trigger (`[triggers]` in `wrangler.toml`, `*/1 * * * *`) runs a probe round every minute even when the page is closed, stores status-change events in KV (`events` key), and alerts on outage/recovery via Telegram or a generic webhook, configured from the alert-settings section on the page (`/api/alerts`; credentials stored in KV only, the API never returns them).
 
-Management password (Worker only): viewing (GET) stays open; every change (POST) requires the management password, sent as the `x-probe-password` header. The password is stored as a salted SHA-256 hash in KV (`admin-password-salt` / `admin-password-hash`), set or changed from the page (`/api/auth/password`; a change needs the current password, the first set does not). When no password is set yet, the page shows a one-time setup form.
+Management password (Worker only): viewing (GET) stays open; every change (POST) requires the management password, sent as the `x-probe-password` header. The password is stored as a salted SHA-256 hash in a single KV value (`admin-password`), set or changed from the page (`/api/auth/password`; a change needs the current password, the first set does not). When no password is set yet, the page shows a one-time setup form.
+
+Probe rounds persist at most once every 5 minutes unless a probe's status changed, to stay within the free KV plan's 1,000 writes/day; user actions (add, remove, pause) always persist immediately.
 
 ## Deploy with Wrangler (CLI)
 
