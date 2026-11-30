@@ -306,13 +306,16 @@ let pollTimer = null;
 let allPaused = false;
 let lastRoundAt = null;
 let lastCounts = { degraded: 0, unknown: 0 };
-// pollIntervalMs mirrors the server-stored round interval: the page
-// timer and the Cron share it, so the countdown (last round + interval)
-// and the stored check count always describe the same schedule.
-// serverClockSkew corrects the countdown for clock drift between this
-// browser and the server (serverNow is returned by GET /api/probes).
+// pollIntervalMs mirrors the server-stored round interval, and
+// nextRoundAtMs is the server-published time of the next FULL round
+// (last full round + interval, server clock). The countdown reads
+// nextRoundAtMs, so it can never disagree with the server's own
+// schedule or with the stored check counts. serverClockSkew
+// corrects for clock drift between this browser and the server
+// (serverNow is returned by GET /api/probes).
 let pollIntervalMs = 30000;
 let serverClockSkew = 0;
+let nextRoundAtMs = 0;
 
 // Click feedback + double-click guard: while an async action runs, its
 // button is disabled (visually dimmed, clicks ignored) and re-enabled
@@ -460,7 +463,10 @@ function updateStatusBar() {
   let secs = "—", last = "—";
   if (lastRoundAt && !allPaused) {
     last = fmtTime(lastRoundAt);
-    const remain = Math.ceil((lastRoundAt.getTime() + pollIntervalMs - (Date.now() + serverClockSkew)) / 1000);
+    // Prefer the server's authoritative next-round time; fall back
+    // to last round + interval when the server predates it.
+    const dueMs = nextRoundAtMs || (lastRoundAt.getTime() + pollIntervalMs);
+    const remain = Math.ceil((dueMs - (Date.now() + serverClockSkew)) / 1000);
     secs = String(Math.max(0, remain));
   } else if (lastRoundAt) {
     last = fmtTime(lastRoundAt);
@@ -811,29 +817,55 @@ async function refresh() {
     pollIntervalMs = data.pollIntervalMs;
     if (String(pollIntervalMs) !== $("intervalSelect").value) $("intervalSelect").value = String(pollIntervalMs);
   }
+  if (data.nextRoundAt) { const t = Date.parse(data.nextRoundAt); nextRoundAtMs = Number.isFinite(t) ? t : 0; }
   allPaused = probes.length > 0 && probes.every((p) => p.paused);
   $("pauseAllBtn").textContent = allPaused ? t("resumeAll") : t("pauseAll");
-  const times = data.probes.map((p) => p.lastCheckAt ? new Date(p.lastCheckAt).getTime() : 0).filter(Boolean);
-  if (times.length) lastRoundAt = new Date(Math.max.apply(null, times));
+  // "Last round" is the last FULL round: single-probe checks must
+  // not move it, or the countdown would reset for one probe.
+  if (data.lastFullRoundAt) {
+    const t = Date.parse(data.lastFullRoundAt);
+    if (Number.isFinite(t)) lastRoundAt = new Date(t);
+  } else {
+    const times = data.probes.map((p) => p.lastCheckAt ? new Date(p.lastCheckAt).getTime() : 0).filter(Boolean);
+    if (times.length) lastRoundAt = new Date(Math.max.apply(null, times));
+  }
   render(); recordEvents([...(data.events || []), ...events]);
 }
 
-async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ domain, intervalMs: Number($("intervalSelect").value) }) }); recordEvents(d.events || []); await refresh(); }
-async function runCheck(force, noPrompt) { const d = await api("/api/probes/check", { method: "POST", noPrompt: !!noPrompt, body: JSON.stringify({ force: !!force, intervalMs: Number($("intervalSelect").value) }) }); recordEvents(d.events || []); return d; }
+async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ domain }) }); recordEvents(d.events || []); await refresh(); }
+async function runCheck(force, noPrompt) { const d = await api("/api/probes/check", { method: "POST", noPrompt: !!noPrompt, body: JSON.stringify({ force: !!force }) }); recordEvents(d.events || []); return d; }
 async function checkAll(force, noPrompt) { await runCheck(force, noPrompt); await refresh(); }
 // Timer tick: a rejected check (no password) must not stop the page
 // from refreshing — viewing is open, so always re-read server state.
-async function pollTick() { try { await runCheck(false, true); } catch (e) {} await refresh(); }
+// Ticks never carry the interval: the stored interval is written
+// only when the user changes the select (saveInterval), so open tabs
+// can never fight over it. A tick already in flight skips the next
+// one instead of piling up overlapping requests.
+let pollRunning = false;
+async function pollTick() {
+  if (pollRunning) return;
+  pollRunning = true;
+  try { await runCheck(false, true); } catch (e) {}
+  try { await refresh(); } catch (e) {}
+  pollRunning = false;
+}
 async function togglePause(domain, paused) { await api("/api/probes/pause", { method: "POST", body: JSON.stringify({ domain, paused }) }); await refresh(); }
 
 function startPolling() {
   if (pollTimer) clearInterval(pollTimer);
-  pollIntervalMs = Number($("intervalSelect").value);
-  // Timer rounds are due-gated server-side: if a Cron round just ran,
-  // this tick is a no-op instead of a second count for the same round.
-  pollTimer = setInterval(pollTick, pollIntervalMs);
+  // Fixed 2-second trigger ticks: the server due-gate decides when
+  // a round actually runs, so rounds land on the interval instead
+  // of being quantized to multiples of the old tick period, and the
+  // countdown (server nextRoundAt) stays accurate to ~2 seconds.
+  pollTimer = setInterval(pollTick, 2000);
 }
-$("intervalSelect").addEventListener("change", () => { startPolling(); pollTick(); });
+// The interval is saved only here, on an explicit user change —
+// never by the periodic ticks.
+async function saveInterval() {
+  try { await api("/api/probes/check", { method: "POST", noPrompt: true, body: JSON.stringify({ intervalMs: Number($("intervalSelect").value) }) }); } catch (e) {}
+  await refresh();
+}
+$("intervalSelect").addEventListener("change", () => { startPolling(); saveInterval(); });
 $("addBtn").addEventListener("click", guardButton($("addBtn"), async () => {
   const v = $("domainInput").value.trim(); if (!v) return;
   const d = await api("/api/probes", { method: "POST", body: JSON.stringify({ domains: v }) });

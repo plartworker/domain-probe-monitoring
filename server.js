@@ -139,6 +139,32 @@ function maybeResetDailyCounts() {
 }
 maybeResetDailyCounts();
 
+// Round schedule settings: the full-round interval (server-side
+// single source of truth, changed only by an explicit interval
+// save) and the last FULL round's time. Single-probe checks never
+// move the full-round clock.
+const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
+function clampIntervalMs(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 30000;
+  return Math.min(300000, Math.max(10000, Math.round(n)));
+}
+const settingsRaw = loadJson(SETTINGS_FILE, null);
+const settingsObj = settingsRaw && typeof settingsRaw === "object" ? settingsRaw : {};
+let pollIntervalMs = clampIntervalMs(settingsObj.pollIntervalMs);
+let lastFullRoundAt = typeof settingsObj.lastFullRoundAt === "string" ? settingsObj.lastFullRoundAt : null;
+function persistSettings() { saveJson(SETTINGS_FILE, { pollIntervalMs, lastFullRoundAt }); }
+function lastFullRoundMs() {
+  const t = lastFullRoundAt ? Date.parse(lastFullRoundAt) : NaN;
+  if (Number.isFinite(t)) return t;
+  let latest = 0;
+  for (const p of probes) {
+    const x = p.lastCheckAt ? Date.parse(p.lastCheckAt) : 0;
+    if (x > latest) latest = x;
+  }
+  return latest;
+}
+
 // ---------- DNS-over-HTTPS ----------
 
 async function fetchJsonWithTimeout(url, headers, timeoutMs) {
@@ -597,7 +623,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/probes" && req.method === "GET") {
-      sendJson(res, 200, { probes: probes.map(publicProbe) });
+      sendJson(res, 200, { probes: probes.map(publicProbe), serverNow: new Date().toISOString(), pollIntervalMs, lastFullRoundAt: lastFullRoundAt || null, nextRoundAt: lastFullRoundAt ? new Date(Date.parse(lastFullRoundAt) + pollIntervalMs).toISOString() : null });
       return;
     }
 
@@ -670,9 +696,31 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/api/probes/check" && req.method === "POST") {
       const body = JSON.parse(await readBody(req) || "{}");
+      if (body.intervalMs !== undefined) {
+        const iv = clampIntervalMs(body.intervalMs);
+        if (iv !== pollIntervalMs) { pollIntervalMs = iv; persistSettings(); }
+      }
       const domains = body.domain ? [normalizeDomain(body.domain)].filter(Boolean) : null;
+      const force = body.force === true || !!body.domain;
+      const fullRound = !domains;
+      // Due-gate on the last FULL round. The claim timestamp is set
+      // synchronously before probing, so concurrent requests in this
+      // single process cannot both run the same due round.
+      if (!force && Date.now() - lastFullRoundMs() < pollIntervalMs) {
+        sendJson(res, 200, { results: [], events: [], skipped: true, probes: probes.map(publicProbe) });
+        return;
+      }
+      if (!force) {
+        lastFullRoundAt = new Date().toISOString();
+        persistSettings();
+      }
       const { results, events } = await runProbeRound(domains);
-      sendJson(res, 200, { results, events, probes: probes.map(publicProbe) });
+      if (results.length && fullRound) {
+        const times = results.map((r) => Date.parse(r.checkedAt)).filter((t) => Number.isFinite(t));
+        lastFullRoundAt = new Date(times.length ? Math.max.apply(null, times) : Date.now()).toISOString();
+        persistSettings();
+      }
+      sendJson(res, 200, { results, events, skipped: false, probes: probes.map(publicProbe) });
       return;
     }
 

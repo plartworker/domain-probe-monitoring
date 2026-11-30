@@ -143,6 +143,7 @@ async function loadState(env) {
   const probesRaw = parse("probes");
   const backgroundRaw = parse("background");
   const countDate = byKey["count-date"] || null;
+  const lastFullRoundAt = byKey["last-full-round-at"] || null;
   const eventsRaw = parse("events");
   const alertRaw = parse("alert-settings");
   let passwordSalt = null;
@@ -180,6 +181,7 @@ async function loadState(env) {
     probes: normalizeProbes(probesRaw),
     background: normalizeBackground(backgroundRaw),
     countDate,
+    lastFullRoundAt,
     events: Array.isArray(eventsRaw) ? eventsRaw.slice(0, 50) : [],
     alertSettings: normalizeAlertSettings(alertRaw),
     passwordSet: !!(passwordSalt && passwordHash),
@@ -239,6 +241,10 @@ async function saveProbes(env, probes) {
 
 async function saveCountDate(env, date) {
   await dbPut(env, "count-date", date);
+}
+
+async function saveLastFullRoundAt(env, iso) {
+  await dbPut(env, "last-full-round-at", iso);
 }
 
 async function saveEvents(env, events) {
@@ -765,11 +771,15 @@ async function runProbeRound(state, domains) {
 }
 
 // One round scheduler for every trigger (page timer, manual button,
-// Cron). A non-forced round runs only when the configured interval has
-// elapsed since the last round, so page polling and the 1-minute Cron
-// can never double-count the same round, and the displayed countdown
-// (last round + interval) always matches reality. Forced rounds
-// (manual check buttons, first check after adding a probe) always run.
+// Cron). A non-forced round runs only when the configured interval
+// has elapsed since the last FULL round, and only the trigger that
+// wins the atomic claim actually probes, so page polling and the
+// 1-minute Cron can never double-count or lose a round, and the
+// server-published nextRoundAt always matches reality. Forced
+// rounds (manual check buttons, first check after adding a probe)
+// always run. Note the Cron is the only trigger with no page open,
+// and Cron Triggers cannot fire more often than once a minute, so
+// sub-minute intervals only hold while a page is open.
 function lastRoundMs(state) {
   let latest = 0;
   for (const p of state.probes) {
@@ -779,12 +789,54 @@ function lastRoundMs(state) {
   return latest;
 }
 
+// The round clock counts FULL rounds only: a single-probe check
+// updates that probe's lastCheckAt but must not reset the global
+// countdown or delay the next full round. lastFullRoundAt is a
+// dedicated D1 row; when absent (older installs) it falls back to
+// the newest per-probe check time.
+function lastFullRoundMs(state) {
+  const t = state.lastFullRoundAt ? Date.parse(state.lastFullRoundAt) : NaN;
+  return Number.isFinite(t) ? t : lastRoundMs(state);
+}
+
+// Atomic round claim: only one trigger (a page tick or the Cron)
+// may run a given due round. The conditional upsert serializes
+// concurrent isolates — the loser returns skipped WITHOUT saving,
+// so two triggers racing the same due moment can never lose one
+// round's checkCount increments to last-write-wins. A claim ages
+// out after one interval, so a crashed round blocks at most one.
+async function claimRound(env, now, intervalMs) {
+  if (!env.PROBE_DB) return true;
+  try {
+    const res = await env.PROBE_DB.prepare(
+      "INSERT INTO kv_store (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(kv_store.value AS INTEGER) <= ?3"
+    ).bind("round-claim", String(now), String(now - intervalMs)).run();
+    const changes = res && res.meta ? res.meta.changes : 1;
+    return changes !== 0;
+  } catch {
+    return true;
+  }
+}
+
 async function runDueRound(env, state, domains, force) {
-  if (!force && Date.now() - lastRoundMs(state) < state.pollIntervalMs) {
+  const fullRound = !domains;
+  if (!force && Date.now() - lastFullRoundMs(state) < state.pollIntervalMs) {
     return { results: [], events: [], skipped: true };
   }
+  if (!force) {
+    const claimed = await claimRound(env, Date.now(), state.pollIntervalMs);
+    if (!claimed) return { results: [], events: [], skipped: true };
+  }
   const out = await runProbeRound(state, domains);
-  if (out.results.length) await saveProbes(env, state.probes);
+  if (out.results.length) {
+    await saveProbes(env, state.probes);
+    if (fullRound) {
+      const times = out.results.map((r) => Date.parse(r.checkedAt)).filter((t) => Number.isFinite(t));
+      const iso = new Date(times.length ? Math.max.apply(null, times) : Date.now()).toISOString();
+      state.lastFullRoundAt = iso;
+      await saveLastFullRoundAt(env, iso);
+    }
+  }
   return { ...out, skipped: false };
 }
 
@@ -1166,7 +1218,7 @@ export default {
       }
 
       if (pathname === "/api/probes" && request.method === "GET") {
-        return jsonResponse({ probes: publicProbes(state), events: state.events, serverNow: new Date().toISOString(), pollIntervalMs: state.pollIntervalMs });
+        return jsonResponse({ probes: publicProbes(state), events: state.events, serverNow: new Date().toISOString(), pollIntervalMs: state.pollIntervalMs, lastFullRoundAt: state.lastFullRoundAt || null, nextRoundAt: state.lastFullRoundAt ? new Date(Date.parse(state.lastFullRoundAt) + state.pollIntervalMs).toISOString() : null });
       }
 
       if (pathname === "/api/probes" && request.method === "POST") {
