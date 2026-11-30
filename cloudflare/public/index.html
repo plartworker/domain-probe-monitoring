@@ -445,7 +445,10 @@ function storedPassword() { try { return sessionStorage.getItem(AUTH_KEY) || "";
 async function api(path, opts) {
   const method = (opts && opts.method) || "GET";
   if (method === "POST" && !path.startsWith("/api/auth/") && authState.passwordSet && !storedPassword()) {
-    openPwdPanel();
+    // Explicit button clicks prompt for the password; automatic polling
+    // (noPrompt) fails silently so a read-only visitor is never
+    // interrupted by the modal and the page keeps refreshing.
+    if (!(opts && opts.noPrompt)) openPwdPanel();
     throw new Error(t("authNeedUnlock"));
   }
   const headers = { "Content-Type": "application/json" };
@@ -637,7 +640,11 @@ async function refresh() {
 }
 
 async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ domain, intervalMs: Number($("intervalSelect").value) }) }); recordEvents(d.events || []); await refresh(); }
-async function checkAll(force) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ force: !!force, intervalMs: Number($("intervalSelect").value) }) }); recordEvents(d.events || []); await refresh(); }
+async function runCheck(force, noPrompt) { const d = await api("/api/probes/check", { method: "POST", noPrompt: !!noPrompt, body: JSON.stringify({ force: !!force, intervalMs: Number($("intervalSelect").value) }) }); recordEvents(d.events || []); return d; }
+async function checkAll(force, noPrompt) { await runCheck(force, noPrompt); await refresh(); }
+// Timer tick: a rejected check (no password) must not stop the page
+// from refreshing — viewing is open, so always re-read server state.
+async function pollTick() { try { await runCheck(false, true); } catch (e) {} await refresh(); }
 async function togglePause(domain, paused) { await api("/api/probes/pause", { method: "POST", body: JSON.stringify({ domain, paused }) }); await refresh(); }
 
 function startPolling() {
@@ -645,9 +652,9 @@ function startPolling() {
   pollIntervalMs = Number($("intervalSelect").value);
   // Timer rounds are due-gated server-side: if a Cron round just ran,
   // this tick is a no-op instead of a second count for the same round.
-  pollTimer = setInterval(() => checkAll(false), pollIntervalMs);
+  pollTimer = setInterval(pollTick, pollIntervalMs);
 }
-$("intervalSelect").addEventListener("change", () => { startPolling(); checkAll(false); });
+$("intervalSelect").addEventListener("change", () => { startPolling(); pollTick(); });
 $("addBtn").addEventListener("click", guardButton($("addBtn"), async () => {
   const v = $("domainInput").value.trim(); if (!v) return;
   const d = await api("/api/probes", { method: "POST", body: JSON.stringify({ domains: v }) });
@@ -832,7 +839,7 @@ applyLang();
 loadAlertSettings();
 loadAuthStatus();
 setInterval(updateStatusBar, 1000);
-loadBackground().then(async () => { await refresh(); await checkAll(false); startPolling(); });
+loadBackground().then(async () => { await refresh(); await pollTick(); startPolling(); });
 </script>
 </body>
 </html>
