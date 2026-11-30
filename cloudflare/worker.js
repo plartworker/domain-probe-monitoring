@@ -137,7 +137,14 @@ function normalizeAlertSettings(raw) {
     return { type: "webhook", url: raw.url };
   }
   if (raw.type === "telegram" && typeof raw.botToken === "string" && raw.botToken && typeof raw.chatId === "string" && raw.chatId) {
-    return { type: "telegram", botToken: raw.botToken, chatId: raw.chatId };
+    return {
+      type: "telegram",
+      botToken: raw.botToken,
+      chatId: raw.chatId,
+      botName: typeof raw.botName === "string" ? raw.botName : "",
+      chatTitle: typeof raw.chatTitle === "string" ? raw.chatTitle : "",
+      chatType: typeof raw.chatType === "string" ? raw.chatType : "",
+    };
   }
   return { type: "off" };
 }
@@ -150,9 +157,32 @@ function maskedAlertSettings(s) {
     return { type: "webhook", configured: true, host };
   }
   if (settings.type === "telegram") {
-    return { type: "telegram", configured: true, chatId: settings.chatId };
+    return { type: "telegram", configured: true, chatId: settings.chatId, botName: settings.botName || "", chatTitle: settings.chatTitle || "", chatType: settings.chatType || "" };
   }
   return { type: "off", configured: false };
+}
+
+// Resolve the bot and chat identity behind a token + chat ID, so the
+// page can show what was actually subscribed (bot name, group/channel
+// title) instead of the raw token. Throws with Telegram's message when
+// the token is bad or the bot is not in the chat.
+async function resolveTelegramInfo(botToken, chatId) {
+  const meRes = await fetch("https://api.telegram.org/bot" + botToken + "/getMe");
+  const me = await meRes.json().catch(() => ({}));
+  if (!me.ok) throw new Error("Telegram Token 无效: " + (me.description || ("HTTP " + meRes.status)));
+  const chatRes = await fetch("https://api.telegram.org/bot" + botToken + "/getChat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId }),
+  });
+  const chat = await chatRes.json().catch(() => ({}));
+  if (!chat.ok) throw new Error("读不到这个聊天: " + (chat.description || ("HTTP " + chatRes.status)) + "，请确认 Bot 已加入该群组/频道");
+  const result = chat.result || {};
+  return {
+    botName: me.result && me.result.username ? "@" + me.result.username : (me.result && me.result.first_name ? me.result.first_name : ""),
+    chatTitle: result.title || result.first_name || (result.username ? "@" + result.username : "") || String(chatId),
+    chatType: result.type || "",
+  };
 }
 
 // Daily reset: check counts go back to zero at midnight (Asia/Shanghai).
@@ -571,10 +601,16 @@ export default {
           }
           settings = { type: "webhook", url: body.url.trim() };
         } else if (body.type === "telegram") {
-          if (typeof body.botToken !== "string" || !body.botToken.trim() || typeof body.chatId !== "string" || !body.chatId.trim()) {
+          // An empty token keeps the stored one, so editing the chat ID
+          // does not force re-typing the token.
+          const existing = normalizeAlertSettings(state.alertSettings);
+          const token = (typeof body.botToken === "string" ? body.botToken.trim() : "") || (existing.type === "telegram" ? existing.botToken : "");
+          const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
+          if (!token || !chatId) {
             return jsonResponse({ error: "Telegram needs a bot token and a chat ID" }, 400);
           }
-          settings = { type: "telegram", botToken: body.botToken.trim(), chatId: body.chatId.trim() };
+          const info = await resolveTelegramInfo(token, chatId);
+          settings = { type: "telegram", botToken: token, chatId, ...info };
         } else {
           settings = { type: "off" };
         }

@@ -86,6 +86,8 @@ label { font-size: 1rem; }
 .channel-details pre { white-space: pre-wrap; word-break: break-all; background: rgba(255,255,255,.85); border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; }
 #events { padding: 10px 12px; margin-top: 8px; }
 #alertSection { padding: 10px 12px; margin-top: 8px; }
+#alertSummaryLines { display: block; }
+#alertSummaryLines > div { margin-top: 4px; }
 .alert-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: end; }
 .alert-row label { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 4px; }
 .alert-row select { width: auto; }
@@ -157,6 +159,14 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
 
   <section class="glass" id="alertSection">
     <b id="alertTitle">提醒设置</b>
+    <div id="alertSummary" hidden>
+      <div class="alert-row" id="alertSummaryLines"></div>
+      <div class="alert-row">
+        <button type="button" id="alertEditBtn">修改</button>
+        <button type="button" id="alertSummaryTestBtn">发送测试</button>
+      </div>
+    </div>
+    <div id="alertForm">
     <div class="alert-row">
       <label><span id="alertTypeLabel">提醒方式</span>
         <select id="alertTypeSelect">
@@ -185,6 +195,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
       <span class="hint" id="alertStatusHint"></span>
     </div>
     <div class="hint" id="alertHintText">只在离线和恢复时提醒；后台每分钟巡检一次，即使不打开页面也会提醒。Token 只存在服务端，不会显示出来。</div>
+    </div>
   </section>
   <footer id="footerText">页面打开时轮询。探针列表存储在服务端。</footer>
 </main>
@@ -230,6 +241,8 @@ const I18N = {
     alertTitle: "提醒设置", alertTypeLabel: "提醒方式", alertOff: "关闭", alertTelegram: "Telegram", alertWebhook: "Webhook",
     alertBotToken: "Bot Token", alertChatId: "Chat ID", alertWebhookUrl: "Webhook 地址", alertSave: "保存", alertTest: "发送测试",
     alertSaved: "已保存", alertFailed: "保存失败：", alertTestOk: "测试提醒已发送", alertTestFail: "测试失败：", alertHint: "只在离线和恢复时提醒；后台每分钟巡检一次，即使不打开页面也会提醒。Token 只存在服务端，不会显示出来。",
+    alertEdit: "修改", alertBot: "Bot", alertChat: "聊天", alertTokenUnchanged: "留空则不改",
+    chatTypeGroup: "群组", chatTypeSupergroup: "超级群组", chatTypeChannel: "频道", chatTypePrivate: "私聊",
     brightness: "背景亮度", upload: "上传图片（JPG/PNG，最大 10MB）",
     imageUrl: "图片链接（http/https，JPG/PNG/WebP，最大 10MB）", setFromLink: "从链接设置",
     restoreBg: "恢复默认背景", close: "关闭",
@@ -257,6 +270,8 @@ const I18N = {
     alertTitle: "Alert settings", alertTypeLabel: "Alert method", alertOff: "Off", alertTelegram: "Telegram", alertWebhook: "Webhook",
     alertBotToken: "Bot Token", alertChatId: "Chat ID", alertWebhookUrl: "Webhook URL", alertSave: "Save", alertTest: "Send test",
     alertSaved: "Saved", alertFailed: "Save failed: ", alertTestOk: "Test alert sent", alertTestFail: "Test failed: ", alertHint: "Alerts only on outage and recovery. Background checks run every minute, even with the page closed. Tokens are stored server-side only and never shown.",
+    alertEdit: "Edit", alertBot: "Bot", alertChat: "Chat", alertTokenUnchanged: "Leave blank to keep",
+    chatTypeGroup: "Group", chatTypeSupergroup: "Supergroup", chatTypeChannel: "Channel", chatTypePrivate: "Private chat",
     brightness: "Background brightness", upload: "Upload image (JPG/PNG, max 10MB)",
     imageUrl: "Image URL (http/https, JPG/PNG/WebP, max 10MB)", setFromLink: "Set from link",
     restoreBg: "Restore default background", close: "Close",
@@ -503,16 +518,56 @@ function toggleAlertFields() {
   $("webhookFields").style.display = type === "webhook" ? "flex" : "none";
 }
 
+function chatTypeLabel(type) {
+  if (type === "group") return t("chatTypeGroup");
+  if (type === "supergroup") return t("chatTypeSupergroup");
+  if (type === "channel") return t("chatTypeChannel");
+  if (type === "private") return t("chatTypePrivate");
+  return type || "";
+}
+
+function showAlertSummary(s) {
+  const lines = $("alertSummaryLines");
+  lines.innerHTML = "";
+  const addLine = (label, value) => {
+    const div = document.createElement("div");
+    div.textContent = label + "：" + value;
+    lines.appendChild(div);
+  };
+  addLine(t("alertTypeLabel"), s.type === "telegram" ? t("alertTelegram") : t("alertWebhook"));
+  if (s.type === "telegram") {
+    if (s.botName) addLine(t("alertBot"), s.botName);
+    if (s.chatTitle) addLine(t("alertChat"), s.chatTitle + (s.chatType ? "（" + chatTypeLabel(s.chatType) + "）" : "") + (s.chatId ? " · " + s.chatId : ""));
+  } else if (s.host) {
+    addLine(t("alertWebhookUrl"), s.host);
+  }
+  $("alertSummary").hidden = false;
+  $("alertForm").hidden = true;
+}
+
+function showAlertForm() {
+  $("alertSummary").hidden = true;
+  $("alertForm").hidden = false;
+  toggleAlertFields();
+}
+
 async function loadAlertSettings() {
   try {
     const s = await api("/api/alerts");
     $("alertTypeSelect").value = s.type || "off";
-    $("alertStatusHint").textContent = s.configured
-      ? (s.type === "telegram" ? "Telegram: " + (s.chatId || "") : "Webhook: " + (s.host || ""))
-      : "";
-  } catch (e) { /* alerts unavailable on the local Node server */ }
+    if (s.configured) {
+      if (s.type === "telegram" && s.chatId) $("alertChatId").value = s.chatId;
+      $("alertBotToken").placeholder = t("alertTokenUnchanged");
+      showAlertSummary(s);
+    } else {
+      $("alertBotToken").placeholder = "123456:ABC-DEF...";
+      showAlertForm();
+    }
+  } catch (e) { /* alerts unavailable on the local Node server */ showAlertForm(); }
   toggleAlertFields();
 }
+
+$("alertEditBtn").addEventListener("click", showAlertForm);
 
 $("alertTypeSelect").addEventListener("change", toggleAlertFields);
 $("alertSaveBtn").addEventListener("click", async () => {
@@ -527,12 +582,14 @@ $("alertSaveBtn").addEventListener("click", async () => {
     loadAlertSettings();
   } catch (err) { $("alertStatusHint").textContent = t("alertFailed") + err.message; }
 });
-$("alertTestBtn").addEventListener("click", async () => {
+async function sendTestAlert() {
   try {
     await api("/api/alerts/test", { method: "POST", body: JSON.stringify({}) });
     $("alertStatusHint").textContent = t("alertTestOk");
   } catch (err) { $("alertStatusHint").textContent = t("alertTestFail") + err.message; }
-});
+}
+$("alertTestBtn").addEventListener("click", sendTestAlert);
+$("alertSummaryTestBtn").addEventListener("click", sendTestAlert);
 
 function applyLang() {
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
@@ -556,6 +613,7 @@ function applyLang() {
   $("optAlertOff").textContent = t("alertOff"); $("optAlertTelegram").textContent = t("alertTelegram"); $("optAlertWebhook").textContent = t("alertWebhook");
   $("alertBotTokenLabel").textContent = t("alertBotToken"); $("alertChatIdLabel").textContent = t("alertChatId"); $("alertWebhookUrlLabel").textContent = t("alertWebhookUrl");
   $("alertSaveBtn").textContent = t("alertSave"); $("alertTestBtn").textContent = t("alertTest");
+  $("alertEditBtn").textContent = t("alertEdit"); $("alertSummaryTestBtn").textContent = t("alertTest");
   $("alertHintText").textContent = t("alertHint");
   $("uploadLabel").textContent = t("upload");
   $("imageUrlLabel").textContent = t("imageUrl");
