@@ -19,6 +19,7 @@ Open http://localhost:3000 (set `PORT` to use another port). Requires Node.js 18
 - Layout: three stat cards, a status bar with a next-round countdown and last-round time, a toolbar with check-all, pause-all, poll interval, custom background, an inline background-brightness slider and the language toggle, a full-width add-domain row, and two-column probe cards with a status dot, this-round latency, resolvable-methods line, resolved-IP/TTL line, method capsules, history bars, and availability/average/check-count line.
 - Language switching: Chinese (default) / English toggle in the page header, saved in the browser (localStorage). All labels, buttons, status names, and probe result reasons switch; the backend reason strings stay in English in the API/channel details.
 - Custom background: upload JPG/PNG (max 10 MB) or set one from an http/https image URL (JPG/PNG/WebP, max 10 MB, fetched and validated server-side). Brightness slider 60%–200% (default 100%), restore-default button, overlay popup panel. Responsive on desktop, phone, tablet, and iPad.
+- Background probing and alerts (Cloudflare Worker only): a Cron Trigger runs a probe round every minute even when the page is closed, stores status-change events in KV, and alerts on outage/recovery via Telegram or a generic webhook, configured from the alert-settings section on the page (credentials stored server-side only, never returned by the API).
 
 ## Judgement rule
 

@@ -4,6 +4,8 @@ Domain Probe Monitoring monitors up to 20 domains server-side. It checks DNS (A,
 
 This directory is the Cloudflare Workers deployment of the project. The Node.js version in the repository root (`server.js` + `index.html`) is unchanged; this Worker (`worker.js`) implements the same `/api/*` endpoints and the same probe judgement, with persistence in Cloudflare KV instead of the Node version's `data/*.json` files. The frontend in `public/index.html` is a copy of the root `index.html` and calls the same relative `/api/*` routes.
 
+Background probing and alerts (Worker only): a Cron Trigger (`[triggers]` in `wrangler.toml`, `*/1 * * * *`) runs a probe round every minute even when the page is closed, stores status-change events in KV (`events` key), and alerts on outage/recovery via Telegram or a generic webhook, configured from the alert-settings section on the page (`/api/alerts`; credentials stored in KV only, the API never returns them).
+
 ## Deploy with Wrangler (CLI)
 
 Run these commands from this `cloudflare/` directory.

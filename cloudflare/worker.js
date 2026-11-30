@@ -90,11 +90,27 @@ async function loadState(env) {
   } catch {
     countDate = null;
   }
+  let eventsRaw = null;
+  let alertRaw = null;
+  try {
+    const eventsText = await kv.get("events", "text");
+    if (eventsText) eventsRaw = JSON.parse(eventsText);
+  } catch {
+    eventsRaw = null;
+  }
+  try {
+    const alertText = await kv.get("alert-settings", "text");
+    if (alertText) alertRaw = JSON.parse(alertText);
+  } catch {
+    alertRaw = null;
+  }
   const seeded = probesRaw === null;
   return {
     probes: normalizeProbes(probesRaw),
     background: normalizeBackground(backgroundRaw),
     countDate,
+    events: Array.isArray(eventsRaw) ? eventsRaw.slice(0, 50) : [],
+    alertSettings: normalizeAlertSettings(alertRaw),
     seeded,
   };
 }
@@ -105,6 +121,101 @@ async function saveProbes(env, probes) {
 
 async function saveCountDate(env, date) {
   await env.PROBE_KV.put("count-date", date);
+}
+
+async function saveEvents(env, events) {
+  await env.PROBE_KV.put("events", JSON.stringify(events.slice(0, 50)));
+}
+
+async function saveAlertSettings(env, settings) {
+  await env.PROBE_KV.put("alert-settings", JSON.stringify(settings));
+}
+
+function normalizeAlertSettings(raw) {
+  if (!raw || typeof raw !== "object") return { type: "off" };
+  if (raw.type === "webhook" && typeof raw.url === "string" && /^https?:\/\//.test(raw.url)) {
+    return { type: "webhook", url: raw.url };
+  }
+  if (raw.type === "telegram" && typeof raw.botToken === "string" && raw.botToken && typeof raw.chatId === "string" && raw.chatId) {
+    return { type: "telegram", botToken: raw.botToken, chatId: raw.chatId };
+  }
+  return { type: "off" };
+}
+
+function maskedAlertSettings(s) {
+  const settings = normalizeAlertSettings(s);
+  if (settings.type === "webhook") {
+    let host = null;
+    try { host = new URL(settings.url).host; } catch { host = null; }
+    return { type: "webhook", configured: true, host };
+  }
+  if (settings.type === "telegram") {
+    return { type: "telegram", configured: true, chatId: settings.chatId };
+  }
+  return { type: "off", configured: false };
+}
+
+// Daily reset: check counts go back to zero at midnight (Asia/Shanghai).
+async function ensureDailyReset(env, state) {
+  const today = todayKey();
+  if (state.countDate === today) return false;
+  state.probes.forEach((p) => { p.checkCount = 0; });
+  await saveProbes(env, state.probes);
+  await saveCountDate(env, today);
+  state.countDate = today;
+  return true;
+}
+
+function eventId(e) {
+  return e.domain + "|" + e.at + "|" + e.from + ">" + e.to;
+}
+
+function appendEvents(state, fresh) {
+  const withIds = fresh.map((e) => ({ ...e, id: eventId(e) }));
+  const seen = new Set(withIds.map((e) => e.id));
+  state.events = [...withIds, ...state.events.filter((e) => !seen.has(e.id))].slice(0, 50);
+  return withIds;
+}
+
+const STATUS_LABEL_ZH = { online: "在线", degraded: "降级", offline: "离线", unknown: "未知" };
+
+function formatAlertText(events) {
+  const lines = events.map((e) => {
+    const t = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(e.at));
+    return e.domain + ": " + (STATUS_LABEL_ZH[e.from] || e.from) + " → " + (STATUS_LABEL_ZH[e.to] || e.to) + " (" + t + ")";
+  });
+  return "[域名探针提醒]\n" + lines.join("\n");
+}
+
+async function sendAlertText(settings, text) {
+  if (settings.type === "webhook" && settings.url) {
+    const res = await fetch(settings.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) throw new Error("Webhook HTTP " + res.status);
+    return true;
+  }
+  if (settings.type === "telegram" && settings.botToken && settings.chatId) {
+    const res = await fetch("https://api.telegram.org/bot" + settings.botToken + "/sendMessage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: settings.chatId, text }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!data.ok) throw new Error("Telegram: " + (data.description || ("HTTP " + res.status)));
+    return true;
+  }
+  return false;
+}
+
+// Only outage and recovery transitions alert, so the first probe of a
+// new domain (unknown → online) does not spam.
+async function sendAlerts(env, settings, events) {
+  const relevant = events.filter((e) => e.to === "offline" || e.from === "offline");
+  if (!relevant.length) return false;
+  return sendAlertText(settings, formatAlertText(relevant));
 }
 
 async function saveBackground(env, background) {
@@ -442,19 +553,45 @@ export default {
       // Daily reset: check counts go back to zero at midnight
       // (Asia/Shanghai). Checked lazily on every request, so the reset
       // lands within one poll interval after midnight.
-      const today = todayKey();
-      if (state.countDate !== today) {
-        state.probes.forEach((p) => { p.checkCount = 0; });
-        await saveProbes(env, state.probes);
-        await saveCountDate(env, today);
-        state.countDate = today;
-      }
+      await ensureDailyReset(env, state);
       // Persist the seeded defaults on first use so later requests
       // see the same list even if KV was previously empty.
       if (state.seeded) await saveProbes(env, state.probes);
 
+      if (pathname === "/api/alerts" && request.method === "GET") {
+        return jsonResponse(maskedAlertSettings(state.alertSettings));
+      }
+
+      if (pathname === "/api/alerts" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        let settings;
+        if (body.type === "webhook") {
+          if (typeof body.url !== "string" || !/^https?:\/\//.test(body.url.trim())) {
+            return jsonResponse({ error: "Webhook URL must start with http:// or https://" }, 400);
+          }
+          settings = { type: "webhook", url: body.url.trim() };
+        } else if (body.type === "telegram") {
+          if (typeof body.botToken !== "string" || !body.botToken.trim() || typeof body.chatId !== "string" || !body.chatId.trim()) {
+            return jsonResponse({ error: "Telegram needs a bot token and a chat ID" }, 400);
+          }
+          settings = { type: "telegram", botToken: body.botToken.trim(), chatId: body.chatId.trim() };
+        } else {
+          settings = { type: "off" };
+        }
+        await saveAlertSettings(env, settings);
+        return jsonResponse(maskedAlertSettings(settings));
+      }
+
+      if (pathname === "/api/alerts/test" && request.method === "POST") {
+        const settings = normalizeAlertSettings(state.alertSettings);
+        if (settings.type === "off") return jsonResponse({ error: "Alerts are not configured" }, 400);
+        const text = "[域名探针提醒] 测试提醒：提醒通道正常。";
+        await sendAlertText(settings, text);
+        return jsonResponse({ ok: true });
+      }
+
       if (pathname === "/api/probes" && request.method === "GET") {
-        return jsonResponse({ probes: publicProbes(state) });
+        return jsonResponse({ probes: publicProbes(state), events: state.events });
       }
 
       if (pathname === "/api/probes" && request.method === "POST") {
@@ -507,6 +644,10 @@ export default {
         const domains = body.domain ? [normalizeDomain(body.domain)].filter(Boolean) : null;
         const { results, events } = await runProbeRound(state, domains);
         await saveProbes(env, state.probes);
+        if (events.length) {
+          appendEvents(state, events);
+          await saveEvents(env, state.events);
+        }
         return jsonResponse({ results, events, probes: publicProbes(state) });
       }
 
@@ -541,6 +682,27 @@ export default {
       return jsonResponse({ error: "Not found" }, 404);
     } catch (err) {
       return jsonResponse({ error: err && err.message ? err.message : String(err) }, 500);
+    }
+  },
+
+  // Cron Trigger: background probing even when nobody has the page
+  // open. Runs every minute (see [triggers] in wrangler.toml and the
+  // schedules set by the deploy script). Status changes are stored
+  // in KV and alerted from here only, so a transition alerts once.
+  async scheduled(event, env, ctx) {
+    try {
+      if (!env.PROBE_KV) return;
+      const state = await loadState(env);
+      await ensureDailyReset(env, state);
+      const { events } = await runProbeRound(state, null);
+      await saveProbes(env, state.probes);
+      if (events.length) {
+        appendEvents(state, events);
+        await saveEvents(env, state.events);
+        await sendAlerts(env, state.alertSettings, events);
+      }
+    } catch (e) {
+      console.error("scheduled probe failed", e);
     }
   },
 };

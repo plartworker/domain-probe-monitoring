@@ -9,6 +9,12 @@ kv_namespaces = [
   { binding = "PROBE_KV", id = "0068fdd24dd947c6b6f9fc778d5d356a" },
 ]
 
+# Background probing: the scheduled() handler runs every minute even
+# when nobody has the page open. The API deploy scripts set the same
+# schedule via PUT /workers/scripts/:name/schedules.
+[triggers]
+crons = ["*/1 * * * *"]
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
