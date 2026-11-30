@@ -530,7 +530,7 @@ async function tcpConnectStage(ips) {
   // that is "not measured", not a failed TCP handshake. The probe
   // falls through to the fetch stages instead of reporting TCP down.
   if (/proxy request failed/i.test(lastError)) {
-    return { available: false, ok: null, latencyMs: lastMs, port: null, ip: null, error: lastError };
+    return { available: false, ok: null, latencyMs: null, port: null, ip: null, error: lastError };
   }
   return { available: true, ok: false, latencyMs: lastMs, port: null, ip: null, error: lastError };
 }
@@ -985,8 +985,8 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 '<div class="glass stat offline"><div class="label" id="offlineLabel">离线服务器</div><div class="num"><span class="dot red"></span><span id="statOffline">0</span></div></div></section>\n' +
 '<div class="glass statusbar"><span id="statusText"></span></div>\n<section id="grid"></section>\n' +
 '<footer><span id="footerText"></span> <a href="/" id="adminLink">管理后台</a></footer>\n</main>\n<script>\n' +
-'var I18N = { zh: { title: "域名探针状态", total: "服务器总数", online: "在线服务器", offline: "离线服务器", updated: "更新于", onlineS: "在线", degradedS: "降级", offlineS: "离线", unknownS: "未知", availability: "可用率", latency: "延迟", checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", methods: "解析方式", record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址", noData: "暂无数据", notFound: "没有找到这个域名。", footer: "只读状态页，30 秒自动刷新。", refresh: "刷新", stageFailed: "失败于 {stage} 层", certLeft: "证书剩 {n} 天", certExpiring: "证书即将过期" },\n' +
-'en: { title: "Domain Probe Status", total: "Total servers", online: "Online servers", offline: "Offline servers", updated: "Updated", onlineS: "Online", degradedS: "Degraded", offlineS: "Offline", unknownS: "Unknown", availability: "Availability", latency: "Latency", checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", methods: "Resolution methods", record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)", noData: "No data yet", notFound: "Domain not found.", footer: "Read-only status page, auto-refreshes every 30 seconds.", refresh: "Refresh", stageFailed: "Failed at the {stage} stage", certLeft: "Certificate expires in {n} days", certExpiring: "Certificate expiring soon" } };\n' +
+'var I18N = { zh: { title: "域名探针状态", total: "服务器总数", online: "在线服务器", offline: "离线服务器", updated: "更新于", onlineS: "在线", degradedS: "降级", offlineS: "离线", unknownS: "未知", availability: "可用率", latency: "延迟", checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", methods: "解析方式", record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址", noData: "暂无数据", notFound: "没有找到这个域名。", footer: "只读状态页，30 秒自动刷新。", refresh: "刷新", stageFailed: "失败于 {stage} 层", certLeft: "证书剩 {n} 天", certExpiring: "证书即将过期", stagesPassed: "四层全部通过" },\n' +
+'en: { title: "Domain Probe Status", total: "Total servers", online: "Online servers", offline: "Offline servers", updated: "Updated", onlineS: "Online", degradedS: "Degraded", offlineS: "Offline", unknownS: "Unknown", availability: "Availability", latency: "Latency", checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", methods: "Resolution methods", record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)", noData: "No data yet", notFound: "Domain not found.", footer: "Read-only status page, auto-refreshes every 30 seconds.", refresh: "Refresh", stageFailed: "Failed at the {stage} stage", certLeft: "Certificate expires in {n} days", certExpiring: "Certificate expiring soon", stagesPassed: "All stages passed" } };\n' +
 'var params = new URLSearchParams(location.search);\nvar lang = params.get("lang") === "en" ? "en" : (params.get("lang") === "zh" ? "zh" : "zh");\n' +
 'try { var saved = localStorage.getItem("probe-lang"); if (!params.get("lang") && (saved === "zh" || saved === "en")) lang = saved; } catch (e) {}\n' +
 'var domainFilter = params.get("domain") || "";\nfunction t(k) { return (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k; }\n' +
@@ -995,8 +995,11 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 'function label(s) { return { online: t("onlineS"), degraded: t("degradedS"), offline: t("offlineS"), unknown: t("unknownS") }[s] || s; }\n' +
 'function fmtTime(iso) { var d = new Date(iso); if (isNaN(d)) return "—"; function p(n) { return String(n).padStart(2, "0"); } return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()); }\n' +
 'function stageLine(p) { var r = p.lastResult; if (!r || !r.stageTimings) return ""; var tm = r.stageTimings; function f(v) { return typeof v === "number" ? v + "ms" : "—"; } var s = "DNS " + f(tm.dnsMs) + " · TCP " + f(tm.tcpMs) + " · TLS " + f(tm.tlsMs) + " · TTFB " + f(tm.ttfbMs); if (r.httpStatus != null) s += " · HTTP " + r.httpStatus; if (p.certExpiring) s += " · " + t("certExpiring"); else if (typeof p.certDays === "number") s += " · " + t("certLeft").replace("{n}", String(p.certDays)); return s; }\n' +
-'function reasonText(p) { var r = p.lastResult; if (!r) return t("noData"); if (p.failureStage) return t("stageFailed").replace("{stage}", p.failureStage) + ": " + (r.reason || ""); var methods = p.resolutionMethods || []; if ((p.status === "online" || p.status === "degraded") && methods.length) { var targets = r.targets || []; var res = ""; if (targets.length > 1) res = t("resolvedTo") + " " + targets[0] + " " + t("etcAddresses").replace("{n}", String(targets.length)); else if (targets.length === 1) res = t("resolvedTo") + " " + targets[0]; return t("resolvable") + " (" + methods.join(", ") + "): " + res; } return r.reason || ""; }\n' +
+'function translateReason(reason) { if (lang !== "zh" || !reason) return reason || ""; if (reason === "No conclusive result") return "无确定结果"; if (reason === "DNS channels failed; cannot confirm") return "DNS 通道失败；无法确认"; if (reason === "NXDOMAIN: no A/AAAA/CNAME record") return "NXDOMAIN：无 A/AAAA/CNAME 记录"; if (reason === "SERVFAIL: no A/AAAA/CNAME record") return "SERVFAIL：无 A/AAAA/CNAME 记录"; if (reason === "No A/AAAA/CNAME record") return "无 A/AAAA/CNAME 记录"; if (reason === "TLS certificate expired") return "TLS 证书已过期"; if (reason === "TLS certificate does not match this domain") return "TLS 证书与该域名不匹配"; var m = reason.match(/^TCP connect failed: (.+)$/); if (m) return "TCP 连接失败：" + m[1]; m = reason.match(/^TLS handshake failed: (.+)$/); if (m) return "TLS 握手失败：" + m[1]; m = reason.match(/^HTTP request failed: (.+)$/); if (m) return "HTTP 请求失败：" + m[1]; m = reason.match(/^HTTP status (\\d+) not allowed$/); if (m) return "HTTP 状态码 " + m[1] + " 不在允许范围"; m = reason.match(/^Stages passed: DNS (.+), TCP (\\S+), (TLS|plain HTTP), HTTP (\\d+)(.*)$/); if (m) { var tail = m[5].replace(", CERT_EXPIRING", "，证书即将过期").replace(", latency warning", "，延迟警告").replace(", latency critical", "，延迟严重"); return "四层全部通过：DNS " + m[1] + "，TCP " + m[2] + "，" + (m[3] === "TLS" ? "TLS" : "纯 HTTP") + "，HTTP " + m[4] + tail; } return reason; }\n' +
+'function reasonText(p) { var r = p.lastResult; if (!r) return t("noData"); if (p.failureStage) return t("stageFailed").replace("{stage}", p.failureStage) + " — " + translateReason(r.reason || ""); var methods = p.resolutionMethods || []; if ((p.status === "online" || p.status === "degraded") && methods.length) { var targets = r.targets || []; var names = methods.map(function (m) { return m + " " + t("record"); }).join(" / "); var resolved = ""; if (targets.length > 1) resolved = t("resolvedTo") + " " + targets[0] + " " + t("etcAddresses").replace("{n}", String(targets.length)); else if (targets.length === 1) resolved = t("resolvedTo") + " " + targets[0]; return t("stagesPassed") + "（" + names + "）：" + resolved; } return translateReason(r.reason || ""); }\n' +
 'function render(probes) {\n' +
+'  var RANK = { online: 0, degraded: 1, unknown: 2, offline: 3 };\n' +
+'  probes = probes.map(function (p, i) { return { p: p, i: i }; }).sort(function (a, b) { var ra = RANK[a.p.status] == null ? 2 : RANK[a.p.status]; var rb = RANK[b.p.status] == null ? 2 : RANK[b.p.status]; return (ra - rb) || (a.i - b.i); }).map(function (x) { return x.p; });\n' +
 '  var total = probes.length, online = 0, offline = 0;\n' +
 '  probes.forEach(function (p) { if (p.status === "online") online++; else if (p.status === "offline") offline++; });\n' +
 '  document.getElementById("statTotal").textContent = total;\n' +
@@ -1208,6 +1211,23 @@ export default {
         const body = await readJsonBody(request);
         for (const p of state.probes) p.paused = body.paused !== false;
         await saveProbes(env, state.probes);
+        return jsonResponse({ probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/probes/order" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        if (Array.isArray(body.order)) {
+          const wanted = body.order.map(normalizeDomain).filter(Boolean);
+          const byDomain = new Map(state.probes.map((p) => [p.domain, p]));
+          const reordered = [];
+          for (const d of wanted) {
+            const p = byDomain.get(d);
+            if (p && !reordered.includes(p)) reordered.push(p);
+          }
+          for (const p of state.probes) if (!reordered.includes(p)) reordered.push(p);
+          state.probes = reordered;
+          await saveProbes(env, state.probes);
+        }
         return jsonResponse({ probes: publicProbes(state) });
       }
 

@@ -650,6 +650,24 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === "/api/probes/order" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req) || "{}");
+      if (Array.isArray(body.order)) {
+        const wanted = body.order.map(normalizeDomain).filter(Boolean);
+        const byDomain = new Map(probes.map((p) => [p.domain, p]));
+        const reordered = [];
+        for (const d of wanted) {
+          const p = byDomain.get(d);
+          if (p && !reordered.includes(p)) reordered.push(p);
+        }
+        for (const p of probes) if (!reordered.includes(p)) reordered.push(p);
+        probes = reordered;
+        persistProbes();
+      }
+      sendJson(res, 200, { probes: probes.map(publicProbe) });
+      return;
+    }
+
     if (pathname === "/api/probes/check" && req.method === "POST") {
       const body = JSON.parse(await readBody(req) || "{}");
       const domains = body.domain ? [normalizeDomain(body.domain)].filter(Boolean) : null;

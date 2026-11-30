@@ -70,6 +70,11 @@ label { font-size: 1rem; }
 .card { padding: 12px; word-break: break-word; overflow-wrap: anywhere; transition: box-shadow .2s ease; }
 .card:hover { box-shadow: 0 14px 38px rgba(31,41,55,.17); }
 .card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.card { cursor: grab; }
+.card.dragging { opacity: .5; cursor: grabbing; }
+.card.drop-before { box-shadow: 0 -3px 0 #3b82f6; }
+.card.drop-after { box-shadow: 0 3px 0 #3b82f6; }
+.drag-handle { cursor: grab; color: #94a3b8; font-size: 16px; line-height: 1; user-select: none; }
 .card-head .dot { width: 11px; height: 11px; }
 .card h2 { margin: 0; font-size: 1.357rem; word-break: break-all; }
 .round-info { font-size: 0.929rem; color: #6b7280; margin-left: auto; white-space: nowrap; }
@@ -346,6 +351,7 @@ const I18N = {
     imageUrl: "图片链接（http/https，JPG/PNG/WebP，最大 10MB）", setFromLink: "从链接设置",
     restoreBg: "恢复默认背景", close: "关闭",
     hint: "四层判定：DNS 查 A/AAAA/CNAME，TCP 连 443（或 80），TLS 握手验证书，HTTP 状态码只认 200/301/302；失败立即短路。连续 3 次失败才发提醒。",
+    dragToReorder: "拖动卡片可排序（同状态组内）",
     events: "事件", noEvents: "暂无状态变化。", footer: "页面打开时轮询。探针列表存储在服务端。",
     statusOnline: "在线", statusDegraded: "降级", statusOffline: "离线", statusUnknown: "未知",
     paused: "已暂停", availability: "可用率", recentLatency: "最近延迟", average: "平均延迟",
@@ -384,6 +390,7 @@ const I18N = {
     imageUrl: "Image URL (http/https, JPG/PNG/WebP, max 10MB)", setFromLink: "Set from link",
     restoreBg: "Restore default background", close: "Close",
     hint: "Layered judgement: DNS checks A/AAAA/CNAME, TCP connects to 443 (or 80), TLS verifies the certificate, HTTP accepts only 200/301/302; a failure short-circuits the later stages. Alerts fire after 3 consecutive failures.",
+    dragToReorder: "Drag cards to reorder (within the same status group)",
     events: "Events", noEvents: "No status changes yet.", footer: "Polling runs while this page is open. The probe list is stored server-side.",
     statusOnline: "Online", statusDegraded: "Degraded", statusOffline: "Offline", statusUnknown: "Unknown",
     paused: "paused", availability: "Availability", recentLatency: "Recent latency", average: "Average",
@@ -677,15 +684,22 @@ function render() {
 
   const grid = $("grid");
   grid.innerHTML = "";
-  probes.forEach((p) => {
+  // Display order: status groups (online, degraded, unknown, offline)
+  // with the stored (drag) order kept inside each group.
+  const displayProbes = probes.map((p, i) => ({ p, i }))
+    .sort((a, b) => (statusRank(a.p.status) - statusRank(b.p.status)) || (a.i - b.i))
+    .map((x) => x.p);
+  displayProbes.forEach((p) => {
     const card = document.createElement("article");
     card.className = "glass card";
+    card.draggable = true;
+    card.dataset.domain = p.domain;
     const lines = cardLines(p);
     const hist = (p.history || []).map((s) => '<span class="' + esc(s) + '" title="' + esc(s) + '"></span>').join("");
     const channels = p.lastResult ? JSON.stringify(p.lastResult.channels, null, 2) : "No probe yet.";
     const roundInfo = p.lastCheckAt ? fmtTime(p.lastCheckAt) + " · " + t("thisRound") + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") : "—";
     card.innerHTML =
-      '<div class="card-head"><span class="dot ' + statusDot(p.status) + '"></span><h2>' + esc(p.domain) + "</h2>" +
+      '<div class="card-head"><span class="drag-handle" title="' + esc(t("dragToReorder")) + '">&#x283F;</span><span class="dot ' + statusDot(p.status) + '"></span><h2>' + esc(p.domain) + "</h2>" +
       '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + '</span><span class="round-info">' + esc(roundInfo) + "</span></div>" +
       '<div class="reason">' + lines.reason + "</div>" +
       (lines.stage ? '<div class="stage-line">' + esc(lines.stage) + "</div>" : "") +
@@ -710,6 +724,58 @@ function render() {
     pauseBtn.addEventListener("click", guardButton(pauseBtn, () => togglePause(p.domain, !p.paused)));
     deleteBtn.addEventListener("click", guardButton(deleteBtn, async () => { if (confirm(t("confirmDelete") + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } }));
     grid.appendChild(card);
+  });
+}
+
+const STATUS_RANK = { online: 0, degraded: 1, unknown: 2, offline: 3 };
+function statusRank(s) { return STATUS_RANK[s] === undefined ? 2 : STATUS_RANK[s]; }
+
+// Drag-and-drop reordering. Cards are grouped by status on display,
+// so a drop is only accepted within the dragged card's own status
+// group; the new order is saved server-side and survives refresh.
+let dragDomain = null, dropTarget = null;
+function clearDropIndicators() { document.querySelectorAll(".drop-before, .drop-after").forEach((c) => c.classList.remove("drop-before", "drop-after")); }
+function setupCardDrag() {
+  const grid = $("grid");
+  grid.addEventListener("dragstart", (e) => {
+    const card = e.target.closest && e.target.closest("article.card");
+    if (!card) return;
+    if (e.target.closest("button, a, input, select, textarea")) { e.preventDefault(); return; }
+    dragDomain = card.dataset.domain;
+    e.dataTransfer.effectAllowed = "move";
+    try { e.dataTransfer.setData("text/plain", dragDomain); } catch (err) { /* required by Firefox */ }
+    card.classList.add("dragging");
+  });
+  grid.addEventListener("dragover", (e) => {
+    if (!dragDomain) return;
+    const card = e.target.closest && e.target.closest("article.card");
+    clearDropIndicators();
+    dropTarget = null;
+    if (!card || card.dataset.domain === dragDomain) return;
+    const dragged = probes.find((p) => p.domain === dragDomain);
+    const target = probes.find((p) => p.domain === card.dataset.domain);
+    if (!dragged || !target || statusRank(dragged.status) !== statusRank(target.status)) return;
+    e.preventDefault();
+    const rect = card.getBoundingClientRect();
+    const before = (e.clientY - rect.top) < rect.height / 2;
+    card.classList.add(before ? "drop-before" : "drop-after");
+    dropTarget = { domain: card.dataset.domain, before };
+  });
+  grid.addEventListener("drop", async (e) => {
+    if (!dragDomain || !dropTarget) return;
+    e.preventDefault();
+    const domOrder = Array.from(grid.querySelectorAll("article.card")).map((c) => c.dataset.domain);
+    const from = domOrder.indexOf(dragDomain);
+    if (from !== -1) domOrder.splice(from, 1);
+    const to = domOrder.indexOf(dropTarget.domain) + (dropTarget.before ? 0 : 1);
+    domOrder.splice(to, 0, dragDomain);
+    dragDomain = null; dropTarget = null; clearDropIndicators();
+    try { await api("/api/probes/order", { method: "POST", body: JSON.stringify({ order: domOrder }) }); } catch (err) { /* refresh() below restores the stored order */ }
+    await refresh();
+  });
+  grid.addEventListener("dragend", () => {
+    dragDomain = null; dropTarget = null; clearDropIndicators();
+    document.querySelectorAll(".dragging").forEach((c) => c.classList.remove("dragging"));
   });
 }
 
@@ -977,6 +1043,7 @@ $("fontSizeSelect").addEventListener("change", (e) => applyFontSize(e.target.val
 applyLang();
 loadAlertSettings();
 loadAuthStatus();
+setupCardDrag();
 setInterval(updateStatusBar, 1000);
 loadBackground().then(async () => { await refresh(); await pollTick(); startPolling(); });
 </script>
