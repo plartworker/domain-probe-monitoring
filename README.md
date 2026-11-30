@@ -20,6 +20,7 @@ Open http://localhost:3000 (set `PORT` to use another port). Requires Node.js 18
 - Language switching: Chinese (default) / English toggle in the page header, saved in the browser (localStorage). All labels, buttons, status names, and probe result reasons switch; the backend reason strings stay in English in the API/channel details.
 - Custom background: upload JPG/PNG (max 10 MB) or set one from an http/https image URL (JPG/PNG/WebP, max 10 MB, fetched and validated server-side). Brightness slider 60%–200% (default 100%), restore-default button, overlay popup panel. Responsive on desktop, phone, tablet, and iPad.
 - Background probing and alerts (Cloudflare Worker only): a Cron Trigger runs a probe round every minute even when the page is closed, stores status-change events in KV, and alerts on outage/recovery via Telegram or a generic webhook, configured from the alert-settings section on the page (credentials stored server-side only, never returned by the API).
+- Management password (Cloudflare Worker only): viewing stays open for anyone with the link; every change (add, delete, pause, background, alert settings) requires the management password. The password is stored as a salted SHA-256 hash in KV, entered once per browser tab, and changeable from the page; when no password is set yet the page shows a one-time setup form.
 
 ## Judgement rule
 

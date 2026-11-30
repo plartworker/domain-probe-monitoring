@@ -104,6 +104,15 @@ async function loadState(env) {
   } catch {
     alertRaw = null;
   }
+  let passwordSalt = null;
+  let passwordHash = null;
+  try {
+    passwordSalt = await kv.get("admin-password-salt", "text");
+    passwordHash = await kv.get("admin-password-hash", "text");
+  } catch {
+    passwordSalt = null;
+    passwordHash = null;
+  }
   const seeded = probesRaw === null;
   return {
     probes: normalizeProbes(probesRaw),
@@ -111,8 +120,36 @@ async function loadState(env) {
     countDate,
     events: Array.isArray(eventsRaw) ? eventsRaw.slice(0, 50) : [],
     alertSettings: normalizeAlertSettings(alertRaw),
+    passwordSet: !!(passwordSalt && passwordHash),
+    passwordSalt,
+    passwordHash,
     seeded,
   };
+}
+
+// Management password: salted SHA-256, stored as hex in KV. The
+// plaintext password is never stored. Viewing (GET) stays open; every
+// change (POST) requires the password.
+async function sha256Hex(text) {
+  const data = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(data)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function checkPassword(state, password) {
+  if (!state.passwordSet) return false;
+  if (typeof password !== "string" || !password) return false;
+  return (await sha256Hex(state.passwordSalt + ":" + password)) === state.passwordHash;
+}
+
+function requestPassword(request) {
+  return request.headers.get("x-probe-password") || "";
+}
+
+async function savePassword(env, password) {
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hash = await sha256Hex(salt + ":" + password);
+  await env.PROBE_KV.put("admin-password-salt", salt);
+  await env.PROBE_KV.put("admin-password-hash", hash);
 }
 
 async function saveProbes(env, probes) {
@@ -587,6 +624,34 @@ export default {
       // Persist the seeded defaults on first use so later requests
       // see the same list even if KV was previously empty.
       if (state.seeded) await saveProbes(env, state.probes);
+
+      // Auth: viewing (GET) is open so anyone with the link can watch;
+      // every change (POST) needs the management password.
+      if (pathname === "/api/auth/status" && request.method === "GET") {
+        const authed = state.passwordSet ? await checkPassword(state, requestPassword(request)) : false;
+        return jsonResponse({ passwordSet: state.passwordSet, authed });
+      }
+      if (pathname === "/api/auth/login" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        if (!state.passwordSet) return jsonResponse({ ok: true, passwordSet: false });
+        if (await checkPassword(state, body.password)) return jsonResponse({ ok: true });
+        return jsonResponse({ error: "Wrong password" }, 401);
+      }
+      if (pathname === "/api/auth/password" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        if (typeof body.newPassword !== "string" || body.newPassword.length < 4) {
+          return jsonResponse({ error: "Password must be at least 4 characters" }, 400);
+        }
+        if (state.passwordSet && !(await checkPassword(state, body.currentPassword))) {
+          return jsonResponse({ error: "Current password is wrong" }, 401);
+        }
+        await savePassword(env, body.newPassword);
+        return jsonResponse({ ok: true });
+      }
+      const isMutation = request.method === "POST" && pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/");
+      if (isMutation && state.passwordSet && !(await checkPassword(state, requestPassword(request)))) {
+        return jsonResponse({ error: "Unauthorized: management password required" }, 401);
+      }
 
       if (pathname === "/api/alerts" && request.method === "GET") {
         return jsonResponse(maskedAlertSettings(state.alertSettings));

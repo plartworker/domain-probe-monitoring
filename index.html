@@ -85,6 +85,8 @@ label { font-size: 1rem; }
 .channel-details { margin-top: 8px; font-size: 0.929rem; }
 .channel-details pre { white-space: pre-wrap; word-break: break-all; background: rgba(255,255,255,.85); border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; }
 #events { padding: 10px 12px; margin-top: 8px; }
+#authBar { padding: 10px 12px; margin-top: 8px; }
+#authBar[hidden] { display: none; }
 #alertSection { padding: 10px 12px; margin-top: 8px; }
 #alertSummaryLines { display: block; }
 #alertSummaryLines > div { margin-top: 4px; }
@@ -126,6 +128,42 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
   </section>
 
   <div class="glass statusbar"><span class="dot blue"></span><span id="statusText">服务端探针运行中 · 下一轮 — · 上一轮 — · 降级 0 · 未知 0</span></div>
+
+  <div class="glass" id="authBar" hidden>
+    <div class="alert-row" id="authUnlockRow">
+      <label><span id="authPasswordLabel">管理密码</span>
+        <input type="password" id="authPassword" autocomplete="current-password" placeholder="••••••••">
+      </label>
+      <button type="button" class="primary" id="authUnlockBtn">解锁</button>
+      <span class="hint" id="authHint"></span>
+    </div>
+    <div class="alert-row" id="authSetupRow" hidden>
+      <label><span id="authNewLabel">设置管理密码</span>
+        <input type="password" id="authNewPassword" autocomplete="new-password" placeholder="••••••••">
+      </label>
+      <label><span id="authConfirmLabel">再输一次</span>
+        <input type="password" id="authConfirmPassword" autocomplete="new-password" placeholder="••••••••">
+      </label>
+      <button type="button" class="primary" id="authSetupBtn">保存密码</button>
+      <span class="hint" id="authSetupHint"></span>
+    </div>
+    <div class="alert-row" id="authAuthedRow" hidden>
+      <span class="hint" id="authAuthedText">已解锁，可以修改。</span>
+      <button type="button" id="authChangeBtn">修改密码</button>
+      <button type="button" id="authLockBtn">锁定</button>
+    </div>
+    <div class="alert-row" id="authChangeRow" hidden>
+      <label><span id="authNewLabel2">新密码</span>
+        <input type="password" id="authChangePassword" autocomplete="new-password" placeholder="••••••••">
+      </label>
+      <label><span id="authConfirmLabel2">再输一次</span>
+        <input type="password" id="authChangeConfirm" autocomplete="new-password" placeholder="••••••••">
+      </label>
+      <button type="button" class="primary" id="authChangeSaveBtn">保存新密码</button>
+      <span class="hint" id="authChangeHint"></span>
+    </div>
+    <div class="hint" id="authNote">查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。</div>
+  </div>
 
   <section class="glass toolbar">
     <div class="toolbar-row">
@@ -243,6 +281,11 @@ const I18N = {
     alertSaved: "已保存", alertFailed: "保存失败：", alertTestOk: "测试提醒已发送", alertTestFail: "测试失败：", alertHint: "只在离线和恢复时提醒；后台每分钟巡检一次，即使不打开页面也会提醒。Token 只存在服务端，不会显示出来。",
     alertEdit: "修改", alertBot: "Bot", alertChat: "聊天", alertTokenUnchanged: "留空则不改",
     chatTypeGroup: "群组", chatTypeSupergroup: "超级群组", chatTypeChannel: "频道", chatTypePrivate: "私聊",
+    authPassword: "管理密码", authUnlock: "解锁", authLock: "锁定", authChange: "修改密码", authSetPassword: "设置管理密码",
+    authAgain: "再输一次", authNewPassword: "新密码", authSavePassword: "保存密码", authSaveNew: "保存新密码",
+    authUnlocked: "已解锁，可以修改。", authNote: "查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。",
+    authWrong: "密码不对，请重新输入。", authRequired: "需要管理密码，请先解锁。",
+    authMismatch: "两次输入不一致。", authTooShort: "密码至少 4 位。", authSaved: "密码已保存。", authNeedUnlock: "请先在上方解锁后再修改。",
     brightness: "背景亮度", upload: "上传图片（JPG/PNG，最大 10MB）",
     imageUrl: "图片链接（http/https，JPG/PNG/WebP，最大 10MB）", setFromLink: "从链接设置",
     restoreBg: "恢复默认背景", close: "关闭",
@@ -272,6 +315,11 @@ const I18N = {
     alertSaved: "Saved", alertFailed: "Save failed: ", alertTestOk: "Test alert sent", alertTestFail: "Test failed: ", alertHint: "Alerts only on outage and recovery. Background checks run every minute, even with the page closed. Tokens are stored server-side only and never shown.",
     alertEdit: "Edit", alertBot: "Bot", alertChat: "Chat", alertTokenUnchanged: "Leave blank to keep",
     chatTypeGroup: "Group", chatTypeSupergroup: "Supergroup", chatTypeChannel: "Channel", chatTypePrivate: "Private chat",
+    authPassword: "Management password", authUnlock: "Unlock", authLock: "Lock", authChange: "Change password", authSetPassword: "Set management password",
+    authAgain: "Again", authNewPassword: "New password", authSavePassword: "Save password", authSaveNew: "Save new password",
+    authUnlocked: "Unlocked. You can now make changes.", authNote: "Viewing needs no password. Changes (add, delete, pause, background, alert settings) need the management password.",
+    authWrong: "Wrong password. Try again.", authRequired: "Management password required. Unlock first.",
+    authMismatch: "Passwords do not match.", authTooShort: "Password must be at least 4 characters.", authSaved: "Password saved.", authNeedUnlock: "Unlock above before making changes.",
     brightness: "Background brightness", upload: "Upload image (JPG/PNG, max 10MB)",
     imageUrl: "Image URL (http/https, JPG/PNG/WebP, max 10MB)", setFromLink: "Set from link",
     restoreBg: "Restore default background", close: "Close",
@@ -364,12 +412,85 @@ function cardLines(p) {
   return { reason, ipLine, methods: methodsHtml };
 }
 
+const AUTH_KEY = "probe-admin-password";
+const authState = { passwordSet: false, authed: false };
+function storedPassword() { try { return sessionStorage.getItem(AUTH_KEY) || ""; } catch (e) { return ""; } }
 async function api(path, opts) {
-  const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts || {}));
+  const method = (opts && opts.method) || "GET";
+  if (method === "POST" && !path.startsWith("/api/auth/") && authState.passwordSet && !storedPassword()) {
+    renderAuthBar();
+    const input = $("authPassword"); if (input) input.focus();
+    throw new Error(t("authNeedUnlock"));
+  }
+  const headers = { "Content-Type": "application/json" };
+  const pw = storedPassword();
+  if (pw) headers["x-probe-password"] = pw;
+  const res = await fetch(path, Object.assign({ headers }, opts || {}));
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
+    authState.passwordSet = true; authState.authed = false; renderAuthBar();
+    throw new Error(t("authRequired"));
+  }
   if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
   return data;
 }
+
+function renderAuthBar() {
+  const bar = $("authBar");
+  bar.hidden = false;
+  $("authUnlockRow").hidden = true; $("authSetupRow").hidden = true; $("authAuthedRow").hidden = true; $("authChangeRow").hidden = true;
+  if (!authState.passwordSet) { $("authSetupRow").hidden = false; return; }
+  if (authState.authed) { $("authAuthedRow").hidden = false; return; }
+  $("authUnlockRow").hidden = false;
+}
+
+async function loadAuthStatus() {
+  try {
+    const s = await api("/api/auth/status");
+    authState.passwordSet = !!s.passwordSet;
+    authState.authed = !!s.authed;
+  } catch (e) { authState.passwordSet = false; authState.authed = false; }
+  renderAuthBar();
+}
+
+$("authUnlockBtn").addEventListener("click", async () => {
+  const pw = $("authPassword").value;
+  $("authHint").textContent = "";
+  try {
+    await api("/api/auth/login", { method: "POST", body: JSON.stringify({ password: pw }) });
+    try { sessionStorage.setItem(AUTH_KEY, pw); } catch (e) {}
+    authState.authed = true; $("authPassword").value = ""; renderAuthBar();
+  } catch (err) { $("authHint").textContent = t("authWrong"); }
+});
+$("authPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") $("authUnlockBtn").click(); });
+$("authLockBtn").addEventListener("click", () => {
+  try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
+  authState.authed = false; renderAuthBar();
+});
+$("authSetupBtn").addEventListener("click", async () => {
+  const a = $("authNewPassword").value, b = $("authConfirmPassword").value;
+  const hint = $("authSetupHint"); hint.textContent = "";
+  if (a.length < 4) { hint.textContent = t("authTooShort"); return; }
+  if (a !== b) { hint.textContent = t("authMismatch"); return; }
+  try {
+    await api("/api/auth/password", { method: "POST", body: JSON.stringify({ newPassword: a }) });
+    try { sessionStorage.setItem(AUTH_KEY, a); } catch (e) {}
+    authState.passwordSet = true; authState.authed = true; renderAuthBar();
+  } catch (err) { hint.textContent = err.message; }
+});
+$("authChangeBtn").addEventListener("click", () => { $("authChangeRow").hidden = !$("authChangeRow").hidden; });
+$("authChangeSaveBtn").addEventListener("click", async () => {
+  const a = $("authChangePassword").value, b = $("authChangeConfirm").value;
+  const hint = $("authChangeHint"); hint.textContent = "";
+  if (a.length < 4) { hint.textContent = t("authTooShort"); return; }
+  if (a !== b) { hint.textContent = t("authMismatch"); return; }
+  try {
+    await api("/api/auth/password", { method: "POST", body: JSON.stringify({ currentPassword: storedPassword(), newPassword: a }) });
+    try { sessionStorage.setItem(AUTH_KEY, a); } catch (e) {}
+    $("authChangeRow").hidden = true; hint.textContent = t("authSaved");
+  } catch (err) { hint.textContent = err.message; }
+});
 
 function applyBackground(bg) {
   const backdrop = $("backdrop");
@@ -615,6 +736,11 @@ function applyLang() {
   $("alertSaveBtn").textContent = t("alertSave"); $("alertTestBtn").textContent = t("alertTest");
   $("alertEditBtn").textContent = t("alertEdit"); $("alertSummaryTestBtn").textContent = t("alertTest");
   $("alertHintText").textContent = t("alertHint");
+  $("authPasswordLabel").textContent = t("authPassword"); $("authUnlockBtn").textContent = t("authUnlock");
+  $("authNewLabel").textContent = t("authSetPassword"); $("authConfirmLabel").textContent = t("authAgain"); $("authSetupBtn").textContent = t("authSavePassword");
+  $("authAuthedText").textContent = t("authUnlocked"); $("authChangeBtn").textContent = t("authChange"); $("authLockBtn").textContent = t("authLock");
+  $("authNewLabel2").textContent = t("authNewPassword"); $("authConfirmLabel2").textContent = t("authAgain"); $("authChangeSaveBtn").textContent = t("authSaveNew");
+  $("authNote").textContent = t("authNote");
   $("uploadLabel").textContent = t("upload");
   $("imageUrlLabel").textContent = t("imageUrl");
   $("bgUrlBtn").textContent = t("setFromLink");
@@ -645,6 +771,7 @@ $("fontSizeSelect").addEventListener("change", (e) => applyFontSize(e.target.val
 
 applyLang();
 loadAlertSettings();
+loadAuthStatus();
 setInterval(updateStatusBar, 1000);
 loadBackground().then(async () => { await refresh(); await checkAll(); startPolling(); });
 </script>
