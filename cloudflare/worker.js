@@ -823,20 +823,22 @@ async function runDueRound(env, state, domains, force) {
   if (!force && Date.now() - lastFullRoundMs(state) < state.pollIntervalMs) {
     return { results: [], events: [], skipped: true };
   }
+  const startIso = new Date().toISOString();
   if (!force) {
     const claimed = await claimRound(env, Date.now(), state.pollIntervalMs);
     if (!claimed) return { results: [], events: [], skipped: true };
   }
-  const out = await runProbeRound(state, domains);
-  if (out.results.length) {
-    await saveProbes(env, state.probes);
-    if (fullRound) {
-      const times = out.results.map((r) => Date.parse(r.checkedAt)).filter((t) => Number.isFinite(t));
-      const iso = new Date(times.length ? Math.max.apply(null, times) : Date.now()).toISOString();
-      state.lastFullRoundAt = iso;
-      await saveLastFullRoundAt(env, iso);
-    }
+  // The full-round clock is stamped at the round's START: the
+  // interval is the period between round starts, so the countdown
+  // (start + interval) never sits at 0 while a slow round is still
+  // running, and rounds start on the interval even when probing
+  // takes seconds. Single-probe checks never touch this clock.
+  if (fullRound) {
+    state.lastFullRoundAt = startIso;
+    await saveLastFullRoundAt(env, startIso);
   }
+  const out = await runProbeRound(state, domains);
+  if (out.results.length) await saveProbes(env, state.probes);
   return { ...out, skipped: false };
 }
 

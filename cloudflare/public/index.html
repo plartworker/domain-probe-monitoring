@@ -104,7 +104,7 @@ label { font-size: 1rem; }
 .alert-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: end; }
 .alert-row label { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 4px; }
 .alert-row select { width: auto; }
-#events ul { margin: 8px 0 0; padding-left: 18px; }
+#events ul { margin: 8px 0 0; padding-left: 18px; max-height: 22rem; overflow-y: auto; }
 #events li { font-size: 1rem; margin-bottom: 6px; }
 footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
 /* Tablet / iPad: two columns. Desktop: wider content, still two columns. */
@@ -797,6 +797,10 @@ function recordEvents(list) {
     const li = document.createElement("li");
     li.textContent = new Date(ev.at).toLocaleString() + ": " + ev.domain + " " + statusLabel(ev.from) + " → " + statusLabel(ev.to) + (ev.stage ? " (" + t("stageFailed").replace("{stage}", ev.stage) + ")" : "");
     el.prepend(li);
+    // Show at most the 10 newest entries; older ones are dropped
+    // from the card (the server still keeps the last 50). The list
+    // also scrolls, so wrapped rows never stretch the card.
+    while (el.children.length > 10) el.lastChild.remove();
   });
 }
 

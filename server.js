@@ -710,16 +710,15 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, { results: [], events: [], skipped: true, probes: probes.map(publicProbe) });
         return;
       }
-      if (!force) {
+      // Stamp the full-round clock at the round's START (see the
+      // Worker comment): the interval is the period between round
+      // starts, so the countdown never sits at 0 while a slow round
+      // is still running.
+      if (fullRound) {
         lastFullRoundAt = new Date().toISOString();
         persistSettings();
       }
       const { results, events } = await runProbeRound(domains);
-      if (results.length && fullRound) {
-        const times = results.map((r) => Date.parse(r.checkedAt)).filter((t) => Number.isFinite(t));
-        lastFullRoundAt = new Date(times.length ? Math.max.apply(null, times) : Date.now()).toISOString();
-        persistSettings();
-      }
       sendJson(res, 200, { results, events, skipped: false, probes: probes.map(publicProbe) });
       return;
     }
