@@ -537,15 +537,26 @@ async function api(path, opts) {
   const headers = { "Content-Type": "application/json" };
   const pw = storedPassword();
   if (pw) headers["x-probe-password"] = pw;
-  const res = await fetch(path, Object.assign({ headers }, opts || {}));
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) {
-    try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
-    authState.passwordSet = true; authState.authed = false; renderPwdPanel();
-    throw new Error(t("authRequired"));
+  // Every request carries a timeout: without one, a single hung
+  // request never settles and the polling guard below would freeze
+  // page updates forever. Rounds take seconds (slow probes), so
+  // check POSTs get 30s; everything else gets 10s.
+  const ctrl = new AbortController();
+  const timeoutMs = (opts && opts.timeoutMs) || 10000;
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(path, Object.assign({ headers, signal: ctrl.signal }, opts || {}));
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) {
+      try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
+      authState.passwordSet = true; authState.authed = false; renderPwdPanel();
+      throw new Error(t("authRequired"));
+    }
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+    return data;
+  } finally {
+    clearTimeout(timer);
   }
-  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-  return data;
 }
 
 function refreshPwdButton() {
@@ -804,8 +815,13 @@ function recordEvents(list) {
   });
 }
 
+let refreshSeq = 0;
 async function refresh() {
+  const seq = ++refreshSeq;
   const data = await api("/api/probes");
+  // Only the newest refresh may update the page: a slow response
+  // must never overwrite fresher data that arrived first.
+  if (seq !== refreshSeq) return;
   const next = {};
   data.probes.forEach((p) => { next[p.domain] = p.status; });
   const events = [];
@@ -836,8 +852,8 @@ async function refresh() {
   render(); recordEvents([...(data.events || []), ...events]);
 }
 
-async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", body: JSON.stringify({ domain }) }); recordEvents(d.events || []); await refresh(); }
-async function runCheck(force, noPrompt) { const d = await api("/api/probes/check", { method: "POST", noPrompt: !!noPrompt, body: JSON.stringify({ force: !!force }) }); recordEvents(d.events || []); return d; }
+async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", timeoutMs: 30000, body: JSON.stringify({ domain }) }); recordEvents(d.events || []); await refresh(); }
+async function runCheck(force, noPrompt) { const d = await api("/api/probes/check", { method: "POST", timeoutMs: 30000, noPrompt: !!noPrompt, body: JSON.stringify({ force: !!force }) }); recordEvents(d.events || []); return d; }
 async function checkAll(force, noPrompt) { await runCheck(force, noPrompt); await refresh(); }
 // Timer tick: a rejected check (no password) must not stop the page
 // from refreshing — viewing is open, so always re-read server state.
@@ -849,9 +865,19 @@ let pollRunning = false;
 async function pollTick() {
   if (pollRunning) return;
   pollRunning = true;
-  try { await runCheck(false, true); } catch (e) {}
-  try { await refresh(); } catch (e) {}
-  pollRunning = false;
+  try {
+    // Trigger the round WITHOUT waiting for it: a round takes
+    // seconds (the slowest probe sets the pace — measured ~12s),
+    // and the data refresh below must not wait for it, or the page
+    // shows stale data for a whole round and a hung request would
+    // freeze updates outright. The server claim serializes
+    // overlapping triggers, so firing every 2s is safe.
+    runCheck(false, true).catch(() => {});
+    await refresh();
+  } catch (e) {}
+  finally {
+    pollRunning = false;
+  }
 }
 async function togglePause(domain, paused) { await api("/api/probes/pause", { method: "POST", body: JSON.stringify({ domain, paused }) }); await refresh(); }
 
@@ -870,6 +896,10 @@ async function saveInterval() {
   await refresh();
 }
 $("intervalSelect").addEventListener("change", () => { startPolling(); saveInterval(); });
+// Browsers throttle timers in hidden tabs, so coming back to the
+// tab refreshes immediately instead of showing stale data until
+// the next tick.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollTick(); });
 $("addBtn").addEventListener("click", guardButton($("addBtn"), async () => {
   const v = $("domainInput").value.trim(); if (!v) return;
   const d = await api("/api/probes", { method: "POST", body: JSON.stringify({ domains: v }) });

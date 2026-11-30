@@ -1086,7 +1086,7 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 function jsonResponse(obj, statusCode) {
   return new Response(JSON.stringify(obj), {
     status: statusCode || 200,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
   });
 }
 
