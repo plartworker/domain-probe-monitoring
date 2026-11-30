@@ -504,8 +504,32 @@ async function runProbeRound(domains) {
     .filter(Boolean)
     .filter((p) => !p.paused);
   const events = [];
+  // One probe must never kill the round: an unexpected throw is
+  // recorded as "unknown", same as the Worker version.
   const results = await Promise.all(targets.map(async (probe) => {
-    const result = await probeDomain(probe.domain);
+    const t0 = Date.now();
+    let result;
+    try {
+      result = await probeDomain(probe.domain);
+    } catch (err) {
+      result = {
+        domain: probe.domain,
+        status: "unknown",
+        reason: "Probe error: " + (err && err.message ? err.message : String(err)),
+        failureStage: null,
+        stageTimings: { dnsMs: null, tcpMs: null, tlsMs: null, ttfbMs: null },
+        certDays: null,
+        certExpiring: false,
+        latencyLevel: "none",
+        resolutionMethods: [],
+        resolvedIp: null,
+        targets: [],
+        httpStatus: null,
+        latencyMs: Date.now() - t0,
+        checkedAt: new Date().toISOString(),
+        channels: { dns: null, tcp: null, tls: null, http: null },
+      };
+    }
     const ev = applyResult(probe, result);
     if (ev) events.push(ev);
     return result;
@@ -716,13 +740,23 @@ const server = http.createServer(async (req, res) => {
       // Stamp the full-round clock at the round's START (see the
       // Worker comment): the interval is the period between round
       // starts, so the countdown never sits at 0 while a slow round
-      // is still running.
+      // is still running. A failed round rolls the stamp back so it
+      // never consumes its interval.
+      const prevLastFull = lastFullRoundAt;
       if (fullRound) {
         lastFullRoundAt = new Date().toISOString();
         persistSettings();
       }
-      const { results, events } = await runProbeRound(domains);
-      sendJson(res, 200, { results, events, skipped: false, probes: probes.map(publicProbe) });
+      try {
+        const { results, events } = await runProbeRound(domains);
+        sendJson(res, 200, { results, events, skipped: false, probes: probes.map(publicProbe) });
+      } catch (e) {
+        if (fullRound) {
+          lastFullRoundAt = prevLastFull;
+          persistSettings();
+        }
+        sendJson(res, 500, { error: String((e && e.message) || e) });
+      }
       return;
     }
 

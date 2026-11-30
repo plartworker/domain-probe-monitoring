@@ -179,6 +179,11 @@ async function loadState(env) {
   const seeded = probesRaw === null;
   return {
     probes: normalizeProbes(probesRaw),
+    // The exact stored text of the probes row, from the same SELECT
+    // as the parsed probes above: compare-and-swap saves compare
+    // against this, so a round can never overwrite a concurrent
+    // writer's changes to the row.
+    probesRaw: typeof byKey["probes"] === "string" ? byKey["probes"] : null,
     background: normalizeBackground(backgroundRaw),
     countDate,
     lastFullRoundAt,
@@ -760,14 +765,80 @@ async function runProbeRound(state, domains) {
     .map((d) => state.probes.find((p) => p.domain === d))
     .filter(Boolean)
     .filter((p) => !p.paused);
+  // Pure results only: nothing is applied to state.probes here, so
+  // the caller can merge them onto a freshly loaded snapshot. And
+  // each probe is isolated: an unexpected throw in one probe is
+  // recorded as "unknown" (the same semantics as a failed DNS
+  // channel) instead of killing the whole round after the clock
+  // was already stamped — a round whose results vanish while the
+  // countdown marches on.
+  const pairs = await Promise.all(targets.map(async (probe) => {
+    const t0 = Date.now();
+    try {
+      const result = await probeDomain(probe.domain);
+      return { domain: probe.domain, result };
+    } catch (err) {
+      return { domain: probe.domain, result: {
+        domain: probe.domain,
+        status: "unknown",
+        reason: "Probe error: " + (err && err.message ? err.message : String(err)),
+        failureStage: null,
+        stageTimings: { dnsMs: null, tcpMs: null, tlsMs: null, ttfbMs: null },
+        certDays: null,
+        certExpiring: false,
+        latencyLevel: "none",
+        resolutionMethods: [],
+        resolvedIp: null,
+        targets: [],
+        httpStatus: null,
+        latencyMs: Date.now() - t0,
+        checkedAt: new Date().toISOString(),
+        channels: { dns: null, tcp: null, tls: null, http: null },
+      } };
+    }
+  }));
+  return { pairs };
+}
+
+// Apply one round's pure results to a probe list, skipping probes
+// that are paused in that list. Returns the status-transition events.
+function applyRoundResults(probes, pairs) {
   const events = [];
-  const results = await Promise.all(targets.map(async (probe) => {
-    const result = await probeDomain(probe.domain);
+  for (const { domain, result } of pairs) {
+    const probe = probes.find((p) => p.domain === domain);
+    if (!probe || probe.paused) continue;
     const ev = applyResult(probe, result);
     if (ev) events.push(ev);
-    return result;
-  }));
-  return { results, events };
+  }
+  return events;
+}
+
+// Compare-and-swap save of the probes row: the write lands only if
+// the row still holds the exact snapshot the results were applied
+// to. A concurrent writer (another trigger, a pause/order click,
+// the alert pass) makes the CAS fail instead of being silently
+// overwritten, and the caller reloads and re-applies.
+async function casSaveProbes(env, expectedRaw, probes) {
+  if (!env.PROBE_DB || expectedRaw === null) {
+    await saveProbes(env, probes);
+    return true;
+  }
+  try {
+    const res = await env.PROBE_DB.prepare(
+      "UPDATE kv_store SET value = ?1 WHERE key = ?2 AND value = ?3"
+    ).bind(JSON.stringify(probes), "probes", expectedRaw).run();
+    const changes = res && res.meta ? res.meta.changes : 1;
+    return changes !== 0;
+  } catch {
+    return false;
+  }
+}
+
+// Release the round claim so the next trigger can claim a round
+// immediately (used when rolling back a failed round).
+async function releaseRound(env) {
+  if (!env.PROBE_DB) return;
+  try { await dbPut(env, "round-claim", "0"); } catch { /* ignore */ }
 }
 
 // One round scheduler for every trigger (page timer, manual button,
@@ -821,25 +892,66 @@ async function claimRound(env, now, intervalMs) {
 async function runDueRound(env, state, domains, force) {
   const fullRound = !domains;
   if (!force && Date.now() - lastFullRoundMs(state) < state.pollIntervalMs) {
-    return { results: [], events: [], skipped: true };
+    return { results: [], events: [], skipped: true, probes: state.probes };
   }
   const startIso = new Date().toISOString();
   if (!force) {
     const claimed = await claimRound(env, Date.now(), state.pollIntervalMs);
-    if (!claimed) return { results: [], events: [], skipped: true };
+    if (!claimed) return { results: [], events: [], skipped: true, probes: state.probes };
   }
+  const prevLastFull = state.lastFullRoundAt || null;
+  // Declared outside the try: the catch block below reads it to
+  // decide whether the clock may be rolled back.
+  let saved = false;
   // The full-round clock is stamped at the round's START: the
   // interval is the period between round starts, so the countdown
   // (start + interval) never sits at 0 while a slow round is still
   // running, and rounds start on the interval even when probing
   // takes seconds. Single-probe checks never touch this clock.
+  // If the round then fails, the stamp is rolled back below, so a
+  // failed round never consumes its interval.
   if (fullRound) {
     state.lastFullRoundAt = startIso;
     await saveLastFullRoundAt(env, startIso);
   }
-  const out = await runProbeRound(state, domains);
-  if (out.results.length) await saveProbes(env, state.probes);
-  return { ...out, skipped: false };
+  try {
+    const { pairs } = await runProbeRound(state, domains);
+    // Merge the results onto a freshly loaded snapshot and save
+    // with compare-and-swap: the round's snapshot predates seconds
+    // of probing, and any writer that landed in between (another
+    // trigger, a pause/order click, the alert pass) must survive.
+    // On conflict, reload and re-apply; the events row is
+    // append-only with id dedup, so saving the fresh list is safe.
+    let applied = null;
+    for (let attempt = 0; attempt < 3 && !applied; attempt++) {
+      const fresh = await loadState(env);
+      const events = applyRoundResults(fresh.probes, pairs);
+      if (await casSaveProbes(env, fresh.probesRaw, fresh.probes)) {
+        saved = true;
+        const merged = appendEvents(fresh, events);
+        if (merged.length) await saveEvents(env, fresh.events);
+        applied = { probes: fresh.probes, events };
+      }
+    }
+    if (!applied) throw new Error("probe results could not be saved after retries");
+    return { results: pairs.map((pr) => pr.result), events: applied.events, skipped: false, probes: applied.probes };
+  } catch (e) {
+    // A failed round must not consume its interval: restore the
+    // clock and release the claim so the next trigger retries
+    // immediately, instead of the countdown marching on for a full
+    // interval while the check counts stand still. If the results
+    // already landed, the round is consistent as-is: rolling back
+    // then would double-count it on retry.
+    if (fullRound && !saved) {
+      state.lastFullRoundAt = prevLastFull;
+      try {
+        if (prevLastFull) await saveLastFullRoundAt(env, prevLastFull);
+        else await dbDelete(env, "last-full-round-at");
+      } catch { /* ignore */ }
+      await releaseRound(env);
+    }
+    throw e;
+  }
 }
 
 function publicProbe(p) {
@@ -1306,12 +1418,11 @@ export default {
         // A full check runs only when due, unless the caller forces it
         // (the 立即巡检 button / first check after adding a probe).
         const force = body.force === true || !!body.domain;
-        const { results, events, skipped } = await runDueRound(env, state, domains, force);
-        if (events.length) {
-          appendEvents(state, events);
-          await saveEvents(env, state.events);
-        }
-        return jsonResponse({ results, events, skipped, probes: publicProbes(state) });
+        const { results, events, skipped, probes } = await runDueRound(env, state, domains, force);
+        // Events were already merged and saved by runDueRound; the
+        // response carries the freshly applied probe list, not the
+        // snapshot loaded before the round.
+        return jsonResponse({ results, events, skipped, probes: probes.map(publicProbe) });
       }
 
       if (pathname === "/api/background" && request.method === "GET") {
@@ -1384,14 +1495,26 @@ export default {
       if (!env.PROBE_DB) return;
       const state = await loadState(env);
       await ensureDailyReset(env, state);
-      const { events, results } = await runDueRound(env, state, null, false);
-      if (events.length) {
-        appendEvents(state, events);
-        await saveEvents(env, state.events);
-      }
-      const { jobs, changed } = collectAlerts(state, results.map((r) => r.domain));
+      const { results, probes } = await runDueRound(env, state, null, false);
+      // collectAlerts reads the freshly applied probes. Its flag
+      // mutations (cooldowns/alerted) are merged onto the current
+      // probes row with compare-and-swap instead of writing the
+      // pre-round snapshot back over newer data.
+      const { jobs, changed } = collectAlerts({ ...state, probes }, results.map((r) => r.domain));
       if (jobs.length) await sendAlertJobs(state.alertSettings, jobs);
-      if (changed) await saveProbes(env, state.probes);
+      if (changed) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const fresh = await loadState(env);
+          for (const p of probes) {
+            const fp = fresh.probes.find((x) => x.domain === p.domain);
+            if (!fp) continue;
+            fp.alertCooldowns = p.alertCooldowns;
+            fp.alerted = p.alerted;
+            fp.alertedLevel = p.alertedLevel;
+          }
+          if (await casSaveProbes(env, fresh.probesRaw, fresh.probes)) break;
+        }
+      }
     } catch (e) {
       console.error("scheduled probe failed", e);
     }
