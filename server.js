@@ -696,7 +696,10 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/api/probes/check" && req.method === "POST") {
       const body = JSON.parse(await readBody(req) || "{}");
-      if (body.intervalMs !== undefined) {
+      // Bare { intervalMs } saves only (see the Worker comment):
+      // tick and button requests never rewrite the stored interval.
+      const isIntervalSave = body.intervalMs !== undefined && body.force === undefined && body.domain === undefined;
+      if (isIntervalSave) {
         const iv = clampIntervalMs(body.intervalMs);
         if (iv !== pollIntervalMs) { pollIntervalMs = iv; persistSettings(); }
       }

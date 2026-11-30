@@ -1287,7 +1287,14 @@ export default {
 
       if (pathname === "/api/probes/check" && request.method === "POST") {
         const body = await readJsonBody(request);
-        if (body.intervalMs !== undefined) {
+        // The stored interval changes ONLY on a bare { intervalMs }
+        // save: the explicit save the page sends when the user
+        // changes the select. Tick and button requests (which carry
+        // force/domain) never rewrite it, so a stale tab running
+        // older page code cannot fight the stored interval on every
+        // tick and desync the countdown from the stored schedule.
+        const isIntervalSave = body.intervalMs !== undefined && body.force === undefined && body.domain === undefined;
+        if (isIntervalSave) {
           const iv = clampIntervalMs(body.intervalMs);
           if (iv !== state.pollIntervalMs) {
             state.pollIntervalMs = iv;
