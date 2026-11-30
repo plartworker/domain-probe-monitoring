@@ -52,17 +52,17 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-overlay, .pwd-overlay, .share-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
-.bg-overlay.open, .pwd-overlay.open, .share-overlay.open { display: block; }
-.bg-panel, .pwd-panel, .share-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
-.bg-panel h3, .pwd-panel h3, .share-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
-.bg-panel.open, .pwd-panel.open, .share-panel.open { display: block; }
-.bg-panel .row, .pwd-panel .row, .share-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.pwd-panel .row input, .share-panel .row input { width: 100%; }
+.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open { display: block; }
+.bg-panel, .pwd-panel, .share-panel, .alert-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open { display: block; }
+.bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.pwd-panel .row input, .share-panel .row input, .alert-panel input { width: 100%; }
 .pwd-panel .row .btn-row, .share-panel .row .btn-row { display: flex; gap: 8px; }
-.pwd-head, .share-head { display: flex; align-items: center; justify-content: space-between; }
-.pwd-head h3, .share-head h3 { margin: 0; }
-.pwd-close, .share-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
+.pwd-head, .share-head, .alert-head { display: flex; align-items: center; justify-content: space-between; }
+.pwd-head h3, .share-head h3, .alert-head h3 { margin: 0; }
+.pwd-close, .share-close, .alert-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
 #shareBadgePreview { align-self: flex-start; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
 .hint { font-size: 0.929rem; color: #6b7280; word-break: break-all; }
@@ -93,7 +93,6 @@ label { font-size: 1rem; }
 .channel-details { margin-top: 8px; font-size: 0.929rem; }
 .channel-details pre { white-space: pre-wrap; word-break: break-all; background: rgba(255,255,255,.85); border-radius: 10px; padding: 10px; max-height: 220px; overflow: auto; }
 #events { padding: 10px 12px; margin-top: 8px; }
-#alertSection { padding: 10px 12px; margin-top: 8px; }
 #alertSummaryLines { display: block; }
 #alertSummaryLines > div { margin-top: 4px; }
 .alert-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: end; }
@@ -152,6 +151,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
         </span>
       <span class="brightness-wrap"><label id="brightnessLabel" for="brightnessSlider">背景亮度</label><input type="range" id="brightnessSlider" min="60" max="200" value="100"><b id="brightnessValue">100%</b></span>
       <button id="pwdBtn" type="button" aria-expanded="false">管理密码</button>
+      <button id="alertBtn" type="button" aria-expanded="false">提醒设置</button>
       <button id="shareBtn" type="button" aria-expanded="false">分享状态页</button>
     </div>
     <div class="add-row add-section">
@@ -167,46 +167,6 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
     <ul id="eventList"><li data-empty>暂无状态变化。</li></ul>
   </section>
 
-  <section class="glass" id="alertSection">
-    <b id="alertTitle">提醒设置</b>
-    <div id="alertSummary" hidden>
-      <div class="alert-row" id="alertSummaryLines"></div>
-      <div class="alert-row">
-        <button type="button" id="alertEditBtn">修改</button>
-        <button type="button" id="alertSummaryTestBtn">发送测试</button>
-      </div>
-    </div>
-    <div id="alertForm">
-    <div class="alert-row">
-      <label><span id="alertTypeLabel">提醒方式</span>
-        <select id="alertTypeSelect">
-          <option value="off" id="optAlertOff">关闭</option>
-          <option value="telegram" id="optAlertTelegram">Telegram</option>
-          <option value="webhook" id="optAlertWebhook">Webhook</option>
-        </select>
-      </label>
-    </div>
-    <div class="alert-row" id="telegramFields">
-      <label><span id="alertBotTokenLabel">Bot Token</span>
-        <input type="password" id="alertBotToken" autocomplete="off" placeholder="123456:ABC-DEF...">
-      </label>
-      <label><span id="alertChatIdLabel">Chat ID</span>
-        <input type="text" id="alertChatId" autocomplete="off" placeholder="-1001234567890">
-      </label>
-    </div>
-    <div class="alert-row" id="webhookFields">
-      <label><span id="alertWebhookUrlLabel">Webhook 地址</span>
-        <input type="text" id="alertWebhookUrl" autocomplete="off" placeholder="https://...">
-      </label>
-    </div>
-    <div class="alert-row">
-      <button type="button" class="primary" id="alertSaveBtn">保存</button>
-      <button type="button" id="alertTestBtn">发送测试</button>
-      <span class="hint" id="alertStatusHint"></span>
-    </div>
-    <div class="hint" id="alertHintText">只在离线和恢复时提醒；后台每分钟巡检一次，即使不打开页面也会提醒。Token 只存在服务端，不会显示出来。</div>
-    </div>
-  </section>
   <footer id="footerText">页面打开时轮询。探针列表存储在服务端。</footer>
 </main>
 <div class="bg-overlay" id="bgOverlay"></div>
@@ -289,6 +249,47 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
     <span class="hint" id="shareHint"></span>
   </div>
   <div class="row"><span class="hint" id="shareNote">只读页面，访客看不到管理按钮、密码入口和设置，只能看在线状态。</span></div>
+</div>
+<div class="alert-overlay" id="alertOverlay"></div>
+<div class="alert-panel" id="alertPanel" role="dialog" aria-label="提醒设置">
+  <div class="alert-head"><h3 id="alertPanelTitle">提醒设置</h3><button class="alert-close" id="alertCloseBtn" type="button" aria-label="关闭">×</button></div>
+  <div id="alertSummary" hidden>
+    <div class="alert-row" id="alertSummaryLines"></div>
+    <div class="alert-row">
+      <button type="button" id="alertEditBtn">修改</button>
+      <button type="button" id="alertSummaryTestBtn">发送测试</button>
+    </div>
+  </div>
+  <div id="alertForm">
+  <div class="alert-row">
+    <label><span id="alertTypeLabel">提醒方式</span>
+      <select id="alertTypeSelect">
+        <option value="off" id="optAlertOff">关闭</option>
+        <option value="telegram" id="optAlertTelegram">Telegram</option>
+        <option value="webhook" id="optAlertWebhook">Webhook</option>
+      </select>
+    </label>
+  </div>
+  <div class="alert-row" id="telegramFields">
+    <label><span id="alertBotTokenLabel">Bot Token</span>
+      <input type="password" id="alertBotToken" autocomplete="off" placeholder="123456:ABC-DEF...">
+    </label>
+    <label><span id="alertChatIdLabel">Chat ID</span>
+      <input type="text" id="alertChatId" autocomplete="off" placeholder="-1001234567890">
+    </label>
+  </div>
+  <div class="alert-row" id="webhookFields">
+    <label><span id="alertWebhookUrlLabel">Webhook 地址</span>
+      <input type="text" id="alertWebhookUrl" autocomplete="off" placeholder="https://...">
+    </label>
+  </div>
+  <div class="alert-row">
+    <button type="button" class="primary" id="alertSaveBtn">保存</button>
+    <button type="button" id="alertTestBtn">发送测试</button>
+    <span class="hint" id="alertStatusHint"></span>
+  </div>
+  <div class="hint" id="alertHintText">只在离线和恢复时提醒；后台每分钟巡检一次，即使不打开页面也会提醒。Token 只存在服务端，不会显示出来。</div>
+  </div>
 </div>
 <script>
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
@@ -773,6 +774,18 @@ $("bgUrlBtn").addEventListener("click", guardButton($("bgUrlBtn"), async () => {
 }));
 $("bgResetBtn").addEventListener("click", guardButton($("bgResetBtn"), async () => { applyBackground(await api("/api/background/reset", { method: "POST", body: JSON.stringify({}) })); }));
 
+// Alert settings live in a floating panel now (toolbar button, right
+// after the management-password button), not as an inline section.
+// The summary/form logic below is unchanged; only its container moved.
+function openAlertPanel() {
+  $("alertPanel").classList.add("open"); $("alertOverlay").classList.add("open"); $("alertBtn").setAttribute("aria-expanded", "true");
+}
+function closeAlertPanel() { $("alertPanel").classList.remove("open"); $("alertOverlay").classList.remove("open"); $("alertBtn").setAttribute("aria-expanded", "false"); }
+$("alertBtn").addEventListener("click", (e) => { e.stopPropagation(); $("alertPanel").classList.contains("open") ? closeAlertPanel() : openAlertPanel(); });
+$("alertCloseBtn").addEventListener("click", closeAlertPanel);
+$("alertOverlay").addEventListener("click", closeAlertPanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAlertPanel(); });
+
 function toggleAlertFields() {
   const type = $("alertTypeSelect").value;
   $("telegramFields").style.display = type === "telegram" ? "flex" : "none";
@@ -881,7 +894,9 @@ function applyLang() {
   $("bgPanel").setAttribute("aria-label", t("bgPanelLabel"));
   $("bgPanelTitle").textContent = t("bgPanelLabel");
   $("brightnessLabel").textContent = t("brightness");
-  $("alertTitle").textContent = t("alertTitle");
+  $("alertBtn").textContent = t("alertTitle");
+  $("alertPanel").setAttribute("aria-label", t("alertTitle"));
+  $("alertPanelTitle").textContent = t("alertTitle");
   $("alertTypeLabel").textContent = t("alertTypeLabel");
   $("optAlertOff").textContent = t("alertOff"); $("optAlertTelegram").textContent = t("alertTelegram"); $("optAlertWebhook").textContent = t("alertWebhook");
   $("alertBotTokenLabel").textContent = t("alertBotToken"); $("alertChatIdLabel").textContent = t("alertChatId"); $("alertWebhookUrlLabel").textContent = t("alertWebhookUrl");
