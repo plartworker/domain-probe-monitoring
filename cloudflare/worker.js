@@ -248,6 +248,7 @@ async function loadState(env, options) {
   }
   const settingsRaw = parse("settings");
   const authorityConfig = parseAuthorityConfig(parse("authority-config"));
+  const nodeStaleAlerts = parseNodeStaleAlerts(parse("node-stale-alerts"));
   // Self-hosted default background: the image lives in D1 as base64
   // chunks (default-bg-0, default-bg-1, ...) so no single value is
   // huge; a legacy single-row default-background is also accepted.
@@ -280,6 +281,7 @@ async function loadState(env, options) {
     events: Array.isArray(eventsRaw) ? eventsRaw.slice(0, 50) : [],
     alertSettings: normalizeAlertSettings(alertRaw),
     authorityConfig,
+    nodeStaleAlerts,
     passwordSet: !!(passwordSalt && passwordHash),
     passwordSalt,
     passwordHash,
@@ -420,6 +422,21 @@ async function saveCountDate(env, date) {
 
 async function saveLastFullRoundAt(env, iso) {
   await dbPut(env, "last-full-round-at", iso);
+}
+
+// Node-stale alert state (row "node-stale-alerts"): a map from
+// nodeId to the epoch-ms when its current silence episode was first
+// observed. Presence in the map means the "lost" alert for this
+// episode was already sent; the entry is removed when the node
+// reports again (after the "recovered" alert) or when the node is
+// removed. Runtime state, never exported in config backups.
+function parseNodeStaleAlerts(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [id, v] of Object.entries(raw)) {
+    if (typeof v === "number" && Number.isFinite(v)) out[id] = v;
+  }
+  return out;
 }
 
 async function saveEvents(env, events) {
@@ -571,6 +588,65 @@ async function readNodeReports(env) {
   }).filter((r) => r && typeof r === "object" && typeof r.nodeId === "string" && Array.isArray(r.results));
   rows.sort((a, b) => String(a.nodeId).localeCompare(String(b.nodeId)));
   return rows;
+}
+
+// Node-stale alerts: a reporting node that has gone silent past
+// NODE_STALE_MS gets one "lost" alert per episode and one
+// "recovered" alert when it reports again. Nodes that never
+// reported are not watched; removed nodes drop out silently. The
+// alert names the domains the node judges, when the authority
+// mapping points at it, because those domains fall back to unknown
+// while it is silent. Called only from the scheduled handler, so a
+// manual check never spams.
+function authorityDomainsFor(nodeId, authorityConfig) {
+  const out = [];
+  const map = authorityConfig && authorityConfig.authorities;
+  if (map && typeof map === "object") {
+    for (const [domain, m] of Object.entries(map)) {
+      if (m && m.type === "node" && m.nodeId === nodeId) out.push(domain);
+    }
+  }
+  return out.sort();
+}
+
+function nodeStaleText(nodeId, report, ageMs, authorityConfig, isStale) {
+  const hasTime = typeof report.receivedAt === "number" && Number.isFinite(report.receivedAt) && report.receivedAt > 0;
+  const lastAt = hasTime ? alertTime(new Date(report.receivedAt).toISOString()) : "未知";
+  const affected = authorityDomainsFor(nodeId, authorityConfig);
+  const impact = affected.length ? "（影响：" + affected.join("、") + (isStale ? " 暂按未知处理）" : " 恢复节点裁决）") : "";
+  if (isStale) {
+    const mins = hasTime ? "已 " + Math.max(1, Math.floor(ageMs / 60000)) + " 分钟未上报" : "上报时间未知";
+    return "[域名探针提醒] 节点 " + nodeId + " 失联：" + mins + "（最后上报 " + lastAt + "）" + impact;
+  }
+  return "[域名探针提醒] 节点 " + nodeId + " 已恢复上报（最后上报 " + lastAt + "）" + impact;
+}
+
+function collectNodeStaleAlerts(state, nodeReports, now) {
+  const jobs = [];
+  const alerted = { ...(state.nodeStaleAlerts || {}) };
+  let changed = false;
+  const seen = new Set();
+  for (const n of nodeReports || []) {
+    const nodeId = n.nodeId;
+    seen.add(nodeId);
+    const age = now - (typeof n.receivedAt === "number" ? n.receivedAt : 0);
+    const stale = age > NODE_STALE_MS;
+    if (stale && alerted[nodeId] === undefined) {
+      alerted[nodeId] = now;
+      changed = true;
+      jobs.push({ level: "critical", kind: "node-stale", domain: null, text: nodeStaleText(nodeId, n, age, state.authorityConfig, true) });
+    } else if (!stale && alerted[nodeId] !== undefined) {
+      delete alerted[nodeId];
+      changed = true;
+      jobs.push({ level: "recovery", kind: "node-recovered", domain: null, text: nodeStaleText(nodeId, n, age, state.authorityConfig, false) });
+    }
+  }
+  // A removed node drops out of the watch set without a recovery
+  // notice: removal is a deliberate act, not a recovery.
+  for (const id of Object.keys(alerted)) {
+    if (!seen.has(id)) { delete alerted[id]; changed = true; }
+  }
+  return { jobs, alerted, changed };
 }
 
 async function saveAlertSettings(env, settings) {
@@ -2068,7 +2144,7 @@ export default {
       if (pathname === "/api/nodes" && request.method === "GET") {
         const now = Date.now();
         const nodes = await readNodeReports(env);
-        return jsonResponse({ nodes: nodes.map((n) => ({ ...n, ageMs: now - (typeof n.receivedAt === "number" ? n.receivedAt : 0), stale: now - (typeof n.receivedAt === "number" ? n.receivedAt : 0) > NODE_STALE_MS })) });
+        return jsonResponse({ nodes: nodes.map((n) => ({ ...n, ageMs: now - (typeof n.receivedAt === "number" ? n.receivedAt : 0), stale: now - (typeof n.receivedAt === "number" ? n.receivedAt : 0) > NODE_STALE_MS, staleAlerted: !!(state.nodeStaleAlerts && state.nodeStaleAlerts[n.nodeId] !== undefined) })) });
       }
 
       // Authority routing (plan §3/§5.2): which node judges which
@@ -2441,6 +2517,16 @@ export default {
           if (await casSaveProbes(env, fresh.probesRaw, fresh.probes)) break;
         }
       }
+      // Node-stale alerts: one "lost" alert per silence episode, one
+      // "recovered" when the node reports again, through the same
+      // channel as the probe alerts. Runs on the same cron pass, so
+      // a silent authority node is noticed within about a minute of
+      // crossing the staleness threshold.
+      let nodeReports = [];
+      try { if (env.PROBE_DB) nodeReports = await readNodeReports(env); } catch { nodeReports = []; }
+      const staleCheck = collectNodeStaleAlerts(state, nodeReports, Date.now());
+      if (staleCheck.jobs.length) await sendAlertJobs(state.alertSettings, staleCheck.jobs);
+      if (staleCheck.changed) await dbPut(env, "node-stale-alerts", JSON.stringify(staleCheck.alerted));
       await pruneDailyStats(env);
     } catch (e) {
       console.error("scheduled probe failed", e);
