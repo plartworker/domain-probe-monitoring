@@ -50,11 +50,14 @@ h1 { color: #fff; margin: 4px 0 8px; font-size: 1.857rem; font-weight: 700; lett
 input, select, textarea, button { font: inherit; min-height: 30px; }
 input[type="text"], input[type="password"], textarea, select { border: 1px solid #d1d5db; border-radius: 8px; padding: 6px 10px; background: #fff; width: 100%; }
 input[type="range"] { min-height: 30px; width: 100%; accent-color: #2563eb; }
-button { border: 1px solid #d1d5db; border-radius: 8px; padding: 5px 12px; background: #fff; color: #334155; cursor: pointer; box-shadow: none; transition: transform .08s ease, filter .12s ease, opacity .15s ease, box-shadow .18s ease; position: relative; overflow: hidden; --ripple: rgba(59,130,246,.38); --glow: rgba(59,130,246,.55); }
+button { border: 1px solid #d1d5db; border-radius: 8px; padding: 5px 12px; background: #fff; color: #334155; cursor: pointer; box-shadow: none; transition: transform .08s ease, filter .12s ease, opacity .15s ease, box-shadow .18s ease, background-color .15s ease, border-color .15s ease, color .15s ease; position: relative; overflow: hidden; --ripple: rgba(220,38,38,.42); --glow: rgba(220,38,38,.55); --hover-glow: rgba(59,130,246,.3); }
+button:hover:not(:disabled) { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; transform: translateY(-1px); box-shadow: 0 0 0 3px var(--hover-glow), 0 6px 16px var(--hover-glow); }
 button:active:not(:disabled) { transform: scale(.93); filter: brightness(1.14) saturate(1.25); box-shadow: 0 0 0 3px var(--glow), 0 4px 16px var(--glow); }
 button:disabled { opacity: .55; cursor: default; }
-button.primary { background: #3b82f6; color: #fff; border-color: #3b82f6; box-shadow: none; --ripple: rgba(255,255,255,.6); --glow: rgba(59,130,246,.7); }
-button.danger { color: #b91c1c; background: #fee2e2; border-color: #fecaca; margin-left: auto; --ripple: rgba(220,38,38,.32); --glow: rgba(220,38,38,.5); }
+button.primary { background: #3b82f6; color: #fff; border-color: #3b82f6; box-shadow: none; --ripple: rgba(220,38,38,.5); --glow: rgba(220,38,38,.6); --hover-glow: rgba(59,130,246,.45); }
+button.primary:hover:not(:disabled) { background: #2563eb; border-color: #2563eb; color: #fff; }
+button.danger { color: #b91c1c; background: #fee2e2; border-color: #fecaca; margin-left: auto; --ripple: rgba(220,38,38,.4); --glow: rgba(220,38,38,.55); --hover-glow: rgba(220,38,38,.35); }
+button.danger:hover:not(:disabled) { background: #fecaca; border-color: #fca5a5; color: #991b1b; }
 /* Click ripple: a color sweep expanding from the click point. The
    span is injected by a delegated click listener and removed when
    its animation ends. */
