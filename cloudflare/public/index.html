@@ -52,18 +52,18 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
-.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open { display: block; }
-.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
-.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay, .stats-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open, .stats-overlay.open { display: block; }
+.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel, .stats-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3, .stats-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
 .backup-panel h3 { font-size: 1.375rem; font-weight: 800; }
-.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open { display: block; }
-.bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row, .backup-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open, .stats-panel.open { display: block; }
+.bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row, .backup-panel .row, .stats-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .pwd-panel .row input, .share-panel .row input, .alert-panel input, .backup-panel .row input { width: 100%; }
 .pwd-panel .row .btn-row, .share-panel .row .btn-row, .backup-panel .row .btn-row { display: flex; gap: 8px; }
-.pwd-head, .share-head, .alert-head, .channel-head, .backup-head { display: flex; align-items: center; justify-content: space-between; }
+.pwd-head, .share-head, .alert-head, .channel-head, .backup-head, .stats-head { display: flex; align-items: center; justify-content: space-between; }
 .pwd-head h3, .share-head h3, .alert-head h3, .backup-head h3 { margin: 0; }
-.pwd-close, .share-close, .alert-close, .channel-close, .backup-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
+.pwd-close, .share-close, .alert-close, .channel-close, .backup-close, .stats-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
 #shareBadgePreview { align-self: flex-start; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
 .hint { font-size: 0.929rem; color: #6b7280; word-break: break-all; }
@@ -101,6 +101,18 @@ label { font-size: 1rem; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .channel-panel { width: min(560px, calc(100vw - 2rem)); background: rgba(255,255,255,.55); backdrop-filter: blur(20px) saturate(170%); -webkit-backdrop-filter: blur(20px) saturate(170%); border: 1px solid rgba(255,255,255,.8); }
 .channel-panel pre { white-space: pre-wrap; word-break: break-all; background: transparent; border: 1px solid rgba(255,255,255,.65); border-radius: 10px; padding: 10px; max-height: calc(100vh - 12rem); overflow: auto; margin: 0 0 12px; font-size: 0.929rem; }
+.stats-panel { width: min(640px, calc(100vw - 2rem)); }
+.stats-head h3 { margin: 0; }
+.stats-range { display: flex; gap: 8px; margin-bottom: 12px; }
+.stats-nums { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 12px; }
+.stats-nums .num { display: flex; flex-direction: column; }
+.stats-nums .num b { font-size: 1.5rem; line-height: 1.2; }
+.stats-nums .num span { color: #6b7280; font-size: 0.929rem; }
+.stats-legend { display: flex; gap: 14px; font-size: 0.857rem; color: #6b7280; margin-bottom: 6px; }
+.stats-legend i.bar { display: inline-block; width: 10px; height: 10px; background: #3b82f6; border-radius: 2px; margin-right: 4px; }
+.stats-legend i.line { display: inline-block; width: 14px; height: 2px; background: #f59e0b; vertical-align: middle; margin-right: 4px; }
+#statsChart { margin-bottom: 8px; }
+#statsChart svg { width: 100%; height: auto; display: block; }
 .channel-close { color: #374151; }
 #events { padding: 10px 12px; margin-top: 8px; }
 #alertSummaryLines { display: block; }
@@ -325,6 +337,19 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
   <pre id="channelPanelBody"></pre>
   <button id="channelPanelCloseBtn" type="button">关闭</button>
 </div>
+<div class="stats-overlay" id="statsOverlay"></div>
+<div class="stats-panel" id="statsPanel" role="dialog" aria-label="历史统计">
+  <div class="stats-head"><h3 id="statsPanelTitle">历史统计</h3><button class="stats-close" id="statsCloseBtn" type="button" aria-label="关闭">×</button></div>
+  <div class="stats-range" role="group">
+    <button type="button" id="stats7Btn">7 天</button>
+    <button type="button" id="stats30Btn" class="primary">30 天</button>
+  </div>
+  <div class="stats-nums" id="statsSummary"></div>
+  <div class="stats-legend" id="statsLegend"><span><i class="bar"></i><span id="statsLegendAvail">可用率</span></span><span><i class="line"></i><span id="statsLegendLat">延迟</span></span></div>
+  <div id="statsChart"></div>
+  <span class="hint" id="statsHint"></span>
+  <div class="row"><button id="statsPanelCloseBtn" type="button">关闭</button></div>
+</div>
 <script>
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
 const DEFAULT_BG = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
@@ -390,6 +415,8 @@ const I18N = {
     paused: "已暂停", availability: "可用率", recentLatency: "最近延迟", average: "平均延迟",
     checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", consecutiveFailures: "连续失败",
     channelDetails: "通道详情", pause: "暂停", resume: "恢复", del: "删除",
+    stats: "历史统计", statsUptime: "可用率", statsAvgLatency: "平均延迟", statsChecks: "检查次数",
+    stats7: "7 天", stats30: "30 天", statsEmpty: "暂无历史数据，统计从今天开始积累。", statsLatency: "延迟",
     confirmDelete: "删除 ", couldNotAdd: "无法添加：", imageTooBig: "图片超过 10MB",
     bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景",
     checkAllNow: "立即巡检", addProbe: "添加探针", pollInterval: "巡检间隔",
@@ -431,6 +458,8 @@ const I18N = {
     paused: "paused", availability: "Availability", recentLatency: "Recent latency", average: "Average",
     checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", consecutiveFailures: "Consecutive failures",
     channelDetails: "Channel details", pause: "Pause", resume: "Resume", del: "Delete",
+    stats: "History", statsUptime: "Uptime", statsAvgLatency: "Avg latency", statsChecks: "Checks",
+    stats7: "7 days", stats30: "30 days", statsEmpty: "No history yet — stats accumulate from today.", statsLatency: "Latency",
     confirmDelete: "Delete ", couldNotAdd: "Could not add: ", imageTooBig: "Image is larger than 10MB",
     bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background",
     checkAllNow: "Check all now", addProbe: "Add probe", pollInterval: "Poll interval",
@@ -780,6 +809,83 @@ $("channelCloseBtn").addEventListener("click", closeChannelPanel);
 $("channelPanelCloseBtn").addEventListener("click", closeChannelPanel);
 $("channelOverlay").addEventListener("click", closeChannelPanel);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeChannelPanel(); });
+
+// History stats floating panel: 7/30-day availability + latency chart,
+// fed by GET /api/stats (daily aggregates accumulated server-side
+// from every probe round). History starts the day this ships; days
+// before that have no rows and render as empty slots.
+let statsPanelDomain = null, statsDays = 30, lastStatsData = null;
+function openStatsPanel(domain) {
+  statsPanelDomain = domain;
+  $("statsPanelTitle").textContent = t("stats") + " - " + domain;
+  $("statsPanel").classList.add("open"); $("statsOverlay").classList.add("open");
+  loadStats();
+}
+function closeStatsPanel() { statsPanelDomain = null; lastStatsData = null; $("statsPanel").classList.remove("open"); $("statsOverlay").classList.remove("open"); }
+$("statsCloseBtn").addEventListener("click", closeStatsPanel);
+$("statsPanelCloseBtn").addEventListener("click", closeStatsPanel);
+$("statsOverlay").addEventListener("click", closeStatsPanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeStatsPanel(); });
+function setStatsRange(days) {
+  statsDays = days;
+  $("stats7Btn").classList.toggle("primary", days === 7);
+  $("stats30Btn").classList.toggle("primary", days === 30);
+  loadStats();
+}
+$("stats7Btn").addEventListener("click", () => setStatsRange(7));
+$("stats30Btn").addEventListener("click", () => setStatsRange(30));
+async function loadStats() {
+  if (!statsPanelDomain) return;
+  $("statsHint").textContent = "";
+  try {
+    lastStatsData = await api("/api/stats?domain=" + encodeURIComponent(statsPanelDomain) + "&days=" + statsDays);
+    renderStats(lastStatsData);
+  } catch (err) { $("statsHint").textContent = String((err && err.message) || err); }
+}
+function renderStats(data) {
+  $("statsSummary").innerHTML =
+    '<span class="num"><b>' + (data.availability == null ? "—" : data.availability + "%") + "</b><span>" + esc(t("statsUptime")) + "</span></span>" +
+    '<span class="num"><b>' + (data.avgLatencyMs == null ? "—" : data.avgLatencyMs + " ms") + "</b><span>" + esc(t("statsAvgLatency")) + "</span></span>" +
+    '<span class="num"><b>' + data.checks + "</b><span>" + esc(t("statsChecks")) + "</span></span>";
+  $("statsLegend").style.display = data.checks ? "flex" : "none";
+  if (!data.checks) { $("statsChart").innerHTML = ""; $("statsHint").textContent = t("statsEmpty"); return; }
+  $("statsHint").textContent = "";
+  $("statsChart").innerHTML = statsSvg(data.series);
+}
+function statsSvg(series) {
+  const W = 560, H = 190, L = 34, R = 34, T = 12, B = 24;
+  const pw = W - L - R, ph = H - T - B;
+  const n = series.length, slot = pw / n, bw = Math.max(2, Math.min(18, slot * 0.6));
+  const maxLat = Math.max(100, ...series.map((d) => d.avgLatencyMs || 0));
+  const x = (i) => L + slot * i + slot / 2;
+  const yLat = (ms) => T + ph * (1 - (ms || 0) / maxLat);
+  let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img">';
+  [0, 50, 100].forEach((g) => {
+    const y = T + ph * (1 - g / 100);
+    s += '<line x1="' + L + '" y1="' + y + '" x2="' + (W - R) + '" y2="' + y + '" stroke="#e5e7eb"/>';
+    s += '<text x="' + (L - 5) + '" y="' + (y + 3) + '" text-anchor="end" font-size="10" fill="#9ca3af">' + g + "%</text>";
+    s += '<text x="' + (W - R + 5) + '" y="' + (y + 3) + '" font-size="10" fill="#9ca3af">' + Math.round(maxLat * g / 100) + "</text>";
+  });
+  series.forEach((d, i) => {
+    if (d.checks) {
+      const h = Math.max(ph * d.availability / 100, 1);
+      s += '<rect x="' + (x(i) - bw / 2).toFixed(1) + '" y="' + (T + ph - h).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="2" fill="#3b82f6"><title>' + d.date + " " + d.availability + "% · " + (d.avgLatencyMs == null ? "—" : d.avgLatencyMs + " ms") + "</title></rect>";
+    } else {
+      s += '<line x1="' + x(i).toFixed(1) + '" y1="' + (T + ph - 3) + '" x2="' + x(i).toFixed(1) + '" y2="' + (T + ph) + '" stroke="#d1d5db"/>';
+    }
+  });
+  const pts = series.map((d, i) => x(i).toFixed(1) + "," + yLat(d.avgLatencyMs).toFixed(1)).join(" ");
+  s += '<polyline points="' + pts + '" fill="none" stroke="#f59e0b" stroke-width="1.5"/>';
+  series.forEach((d, i) => {
+    if (d.avgLatencyMs != null) s += '<circle cx="' + x(i).toFixed(1) + '" cy="' + yLat(d.avgLatencyMs).toFixed(1) + '" r="2.5" fill="#f59e0b"/>';
+  });
+  const labelIdx = [0, Math.floor((n - 1) / 2), n - 1].filter((v, k, a) => a.indexOf(v) === k);
+  labelIdx.forEach((i) => {
+    s += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="10" fill="#9ca3af">' + series[i].date.slice(5) + "</text>";
+  });
+  s += "</svg>";
+  return s;
+}
 $("shareCopyUrlBtn").addEventListener("click", () => copyShareText($("shareStatusUrl").value));
 $("shareCopyMdBtn").addEventListener("click", () => copyShareText($("shareMarkdown").value));
 $("shareCopyHtmlBtn").addEventListener("click", () => copyShareText($("shareHtml").value));
@@ -845,6 +951,7 @@ function render() {
       '<div class="card-actions">' +
       '<button type="button" class="primary" data-act="check">' + t("checkNow") + '</button>' +
       '<button type="button" data-act="details">' + t("channelDetails") + '</button>' +
+      '<button type="button" data-act="stats">' + t("stats") + '</button>' +
       '<button type="button" data-act="pause">' + (p.paused ? t("resume") : t("pause")) + "</button>" +
       '<button type="button" class="danger" data-act="delete">' + t("del") + '</button>' +
       "</div>";
@@ -857,6 +964,7 @@ function render() {
     downBtn.addEventListener("click", guardButton(downBtn, () => moveProbe(p.domain, 1)));
     checkBtn.addEventListener("click", guardButton(checkBtn, () => checkOne(p.domain)));
     card.querySelector('[data-act="details"]').addEventListener("click", () => openChannelPanel(p.domain, channels));
+    card.querySelector('[data-act="stats"]').addEventListener("click", () => openStatsPanel(p.domain));
     pauseBtn.addEventListener("click", guardButton(pauseBtn, () => togglePause(p.domain, !p.paused)));
     deleteBtn.addEventListener("click", guardButton(deleteBtn, async () => { if (confirm(t("confirmDelete") + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } }));
     grid.appendChild(card);
@@ -1212,6 +1320,11 @@ function applyLang() {
   $("backupExportBtn").textContent = t("backupExport");
   $("backupFileLabel").textContent = t("backupFileLabel");
   $("backupImportBtn").textContent = t("backupConfirm");
+  $("statsPanel").setAttribute("aria-label", t("stats"));
+  $("stats7Btn").textContent = t("stats7"); $("stats30Btn").textContent = t("stats30");
+  $("statsLegendAvail").textContent = t("statsUptime"); $("statsLegendLat").textContent = t("statsLatency");
+  $("statsPanelCloseBtn").textContent = t("close");
+  if (statsPanelDomain) { $("statsPanelTitle").textContent = t("stats") + " - " + statsPanelDomain; if (lastStatsData) renderStats(lastStatsData); }
   $("bgPanel").setAttribute("aria-label", t("bgPanelLabel"));
   $("bgPanelTitle").textContent = t("bgPanelLabel");
   $("brightnessLabel").textContent = t("brightness");

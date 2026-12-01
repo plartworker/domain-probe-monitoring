@@ -983,6 +983,81 @@ async function claimRound(env, now, intervalMs) {
   }
 }
 
+// Daily history stats (7/30-day availability + latency charts).
+// One small aggregate row per probe per day (Asia/Shanghai):
+//   daily:<domain>:<YYYY-MM-DD> -> {checks, up, sumMs, samples}
+// "up" means the round's status was online or degraded, the same
+// definition as the online stat card and the last-40 availability.
+// Unknown rounds are inconclusive and count for neither side.
+// Rows are kept 35 days (30-day views plus a margin); older rows
+// are pruned once a day by scheduled().
+function dateKeyDaysAgo(n) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() - n * 86400000));
+}
+
+function sanitizeDailyRec(raw) {
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+  return { checks: num(raw.checks), up: num(raw.up), sumMs: num(raw.sumMs), samples: num(raw.samples) };
+}
+
+async function recordDailyStats(env, pairs, probes) {
+  // Best-effort: a stats failure must never fail the round that
+  // just saved. Rounds are claim-serialized, so a plain
+  // read-modify-write here can at worst lose one increment in a
+  // rare overlap — a sub-0.1% error on a multi-day percentage.
+  try {
+    const date = todayKey();
+    for (const { domain, result } of pairs) {
+      const probe = probes.find((p) => p.domain === domain);
+      if (!probe || probe.paused) continue;
+      if (!result || result.status === "unknown") continue;
+      const key = "daily:" + domain + ":" + date;
+      const up = result.status === "online" || result.status === "degraded" ? 1 : 0;
+      const lat = typeof result.latencyMs === "number" && Number.isFinite(result.latencyMs) ? result.latencyMs : null;
+      let rec = { checks: 0, up: 0, sumMs: 0, samples: 0 };
+      try {
+        const row = await env.PROBE_DB.prepare("SELECT value FROM kv_store WHERE key = ?1").bind(key).first();
+        if (row && typeof row.value === "string") rec = sanitizeDailyRec(JSON.parse(row.value));
+      } catch { /* a corrupt row restarts the day's aggregate */ }
+      rec.checks += 1;
+      rec.up += up;
+      if (lat !== null) { rec.sumMs += lat; rec.samples += 1; }
+      await dbPut(env, key, JSON.stringify(rec));
+    }
+  } catch { /* stats are best-effort */ }
+}
+
+async function readDailyStats(env, domain, days) {
+  const dates = [];
+  for (let i = days - 1; i >= 0; i--) dates.push(dateKeyDaysAgo(i));
+  const rows = await Promise.all(dates.map(async (date) => {
+    try {
+      const row = await env.PROBE_DB.prepare("SELECT value FROM kv_store WHERE key = ?1").bind("daily:" + domain + ":" + date).first();
+      if (row && typeof row.value === "string") {
+        const rec = sanitizeDailyRec(JSON.parse(row.value));
+        return { date, ...rec };
+      }
+    } catch { /* fall through to the empty day */ }
+    return { date, checks: 0, up: 0, sumMs: 0, samples: 0 };
+  }));
+  return rows;
+}
+
+async function pruneDailyStats(env) {
+  try {
+    const today = todayKey();
+    const marker = await env.PROBE_DB.prepare("SELECT value FROM kv_store WHERE key = ?1").bind("stats-pruned-date").first();
+    if (marker && marker.value === today) return;
+    const cutoff = dateKeyDaysAgo(35);
+    const all = await env.PROBE_DB.prepare("SELECT key FROM kv_store").all();
+    const keys = ((all && all.results) || []).map((r) => r.key).filter((k) => typeof k === "string" && k.startsWith("daily:"));
+    for (const k of keys) {
+      if (k.slice(k.lastIndexOf(":") + 1) < cutoff) await dbDelete(env, k);
+    }
+    await dbPut(env, "stats-pruned-date", today);
+  } catch { /* pruning is best-effort */ }
+}
+
 async function runDueRound(env, state, domains, force) {
   const fullRound = !domains;
   if (!force && Date.now() - lastFullRoundMs(state) < state.pollIntervalMs) {
@@ -1025,6 +1100,7 @@ async function runDueRound(env, state, domains, force) {
         const merged = appendEvents(fresh, events);
         if (merged.length) await saveEvents(env, fresh.events);
         applied = { probes: fresh.probes, events };
+        await recordDailyStats(env, pairs, fresh.probes);
       }
     }
     if (!applied) throw new Error("probe results could not be saved after retries");
@@ -1489,6 +1565,36 @@ export default {
         return jsonResponse({ ok: true, restored: { probes: d.probes.length, dropped: d.dropped, alerts: d.alertSettings ? d.alertSettings.type : "unchanged" } });
       }
 
+      if (pathname === "/api/stats" && request.method === "GET") {
+        const domain = normalizeDomain(url.searchParams.get("domain"));
+        if (!domain) return jsonResponse({ error: "domain is required" }, 400);
+        const days = Math.min(31, Math.max(1, parseInt(url.searchParams.get("days") || "30", 10) || 30));
+        const rows = await readDailyStats(env, domain, days);
+        let checks = 0, up = 0, sumMs = 0, samples = 0;
+        const series = rows.map((r) => {
+          checks += r.checks;
+          up += r.up;
+          sumMs += r.sumMs;
+          samples += r.samples;
+          return {
+            date: r.date,
+            checks: r.checks,
+            up: r.up,
+            availability: r.checks ? Math.round((r.up / r.checks) * 1000) / 10 : null,
+            avgLatencyMs: r.samples ? Math.round(r.sumMs / r.samples) : null,
+          };
+        });
+        return jsonResponse({
+          domain,
+          days,
+          checks,
+          up,
+          availability: checks ? Math.round((up / checks) * 1000) / 10 : null,
+          avgLatencyMs: samples ? Math.round(sumMs / samples) : null,
+          series,
+        });
+      }
+
       if (pathname === "/api/badge.svg" && request.method === "GET") {
         return badgeResponse(state, url.searchParams);
       }
@@ -1715,6 +1821,7 @@ export default {
           if (await casSaveProbes(env, fresh.probesRaw, fresh.probes)) break;
         }
       }
+      await pruneDailyStats(env);
     } catch (e) {
       console.error("scheduled probe failed", e);
     }

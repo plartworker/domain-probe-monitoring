@@ -17,6 +17,7 @@ const DATA_DIR = path.join(ROOT, "data");
 const PROBES_FILE = path.join(DATA_DIR, "probes.json");
 const BACKGROUND_FILE = path.join(DATA_DIR, "background.json");
 const DAILY_COUNT_FILE = path.join(DATA_DIR, "daily-count.json");
+const DAILY_STATS_FILE = path.join(DATA_DIR, "daily-stats.json");
 
 const PRESETS = ["doc.hidns.vip", "google.com", "github.com", "cloudflare.com", "baidu.com"];
 // Layered judgement (see dominpro.md design): DNS -> TCP -> TLS -> HTTP,
@@ -501,6 +502,69 @@ function applyResult(probe, result) {
   return previous !== result.status ? { domain: probe.domain, from: previous, to: result.status, at: result.checkedAt, stage: result.failureStage, reason: result.reason } : null;
 }
 
+// Daily history stats (same shape as the Worker version):
+// one aggregate per probe per day, keyed "daily:<domain>:<date>".
+let dailyStats = loadJson(DAILY_STATS_FILE, {});
+if (!dailyStats || typeof dailyStats !== "object" || Array.isArray(dailyStats)) dailyStats = {};
+function persistDailyStats() { saveJson(DAILY_STATS_FILE, dailyStats); }
+function dateKeyDaysAgo(n) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() - n * 86400000));
+}
+function sanitizeDailyRec(raw) {
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+  return { checks: num(raw.checks), up: num(raw.up), sumMs: num(raw.sumMs), samples: num(raw.samples) };
+}
+function recordDailyStats(results) {
+  try {
+    const date = todayKey();
+    let changed = false;
+    for (const result of results) {
+      if (!result || result.status === "unknown") continue;
+      const probe = probes.find((p) => p.domain === result.domain);
+      if (!probe || probe.paused) continue;
+      const key = "daily:" + result.domain + ":" + date;
+      const rec = sanitizeDailyRec(dailyStats[key] || {});
+      rec.checks += 1;
+      if (result.status === "online" || result.status === "degraded") rec.up += 1;
+      if (typeof result.latencyMs === "number" && Number.isFinite(result.latencyMs)) { rec.sumMs += result.latencyMs; rec.samples += 1; }
+      dailyStats[key] = rec;
+      changed = true;
+    }
+    if (changed) persistDailyStats();
+  } catch { /* stats are best-effort */ }
+}
+function readDailyStats(domain, days) {
+  const rows = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const date = dateKeyDaysAgo(i);
+    const rec = sanitizeDailyRec(dailyStats["daily:" + domain + ":" + date] || {});
+    rows.push({
+      date,
+      checks: rec.checks,
+      up: rec.up,
+      sumMs: rec.sumMs,
+      samples: rec.samples,
+      availability: rec.checks ? Math.round((rec.up / rec.checks) * 1000) / 10 : null,
+      avgLatencyMs: rec.samples ? Math.round(rec.sumMs / rec.samples) : null,
+    });
+  }
+  return rows;
+}
+let lastStatsPrune = null;
+function pruneDailyStats() {
+  try {
+    const today = todayKey();
+    if (lastStatsPrune === today) return;
+    lastStatsPrune = today;
+    const cutoff = dateKeyDaysAgo(35);
+    let changed = false;
+    for (const k of Object.keys(dailyStats)) {
+      if (k.startsWith("daily:") && k.slice(k.lastIndexOf(":") + 1) < cutoff) { delete dailyStats[k]; changed = true; }
+    }
+    if (changed) persistDailyStats();
+  } catch { /* pruning is best-effort */ }
+}
+
 async function runProbeRound(domains) {
   const targets = (domains && domains.length ? domains : probes.filter((p) => !p.paused).map((p) => p.domain))
     .map((d) => probes.find((p) => p.domain === d))
@@ -538,6 +602,7 @@ async function runProbeRound(domains) {
     return result;
   }));
   persistProbes();
+  recordDailyStats(results);
   return { results, events };
 }
 
@@ -813,6 +878,29 @@ const server = http.createServer(async (req, res) => {
         }
         sendJson(res, 500, { error: String((e && e.message) || e) });
       }
+      return;
+    }
+
+    if (pathname === "/api/stats" && req.method === "GET") {
+      pruneDailyStats();
+      const domain = normalizeDomain(url.searchParams.get("domain"));
+      if (!domain) { sendJson(res, 400, { error: "domain is required" }); return; }
+      const days = Math.min(31, Math.max(1, parseInt(url.searchParams.get("days") || "30", 10) || 30));
+      const rows = readDailyStats(domain, days);
+      let checks = 0, up = 0, sumMs = 0, samples = 0;
+      const series = rows.map((r) => {
+        checks += r.checks; up += r.up; sumMs += r.sumMs; samples += r.samples;
+        return { date: r.date, checks: r.checks, up: r.up, availability: r.availability, avgLatencyMs: r.avgLatencyMs };
+      });
+      sendJson(res, 200, {
+        domain,
+        days,
+        checks,
+        up,
+        availability: checks ? Math.round((up / checks) * 1000) / 10 : null,
+        avgLatencyMs: samples ? Math.round(sumMs / samples) : null,
+        series,
+      });
       return;
     }
 
