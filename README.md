@@ -38,7 +38,7 @@ Latency over a stage's band (DNS 100/500ms, TCP 150/600ms, TLS 200/800ms, TTFB 4
 
 A second machine can probe the same list from its own network and upload its results to the central page (the Cloudflare Worker deployment). The probe list stays managed on the central page; the reporter re-syncs it before every round.
 
-1. On the central page, unlock with the management password, open the toolbar **Nodes** panel, and issue a token for the node ID you will run (e.g. `frankfurt`). The token is shown once — copy it.
+1. On the central page, unlock with the management password, open the toolbar **Nodes** panel, and issue a token for the node ID you will run (e.g. `frankfurt`). The token is shown once — copy it. Each report's source IP is recorded server-side (CF-Connecting-IP); the summary row shows a Nodes card with the node count, names, and IPs.
 2. On the node machine, from this repository root:
 
 ```sh

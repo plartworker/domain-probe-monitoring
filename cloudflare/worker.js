@@ -1822,7 +1822,13 @@ export default {
             checkedAt: typeof r.checkedAt === "string" ? r.checkedAt : null,
           });
         }
-        const report = { nodeId, reportedAt: typeof body.reportedAt === "string" ? body.reportedAt : new Date().toISOString(), receivedAt: Date.now(), results };
+        // The reporting IP is captured server-side (CF-Connecting-IP,
+        // else the first X-Forwarded-For hop) so the nodes card can
+        // show where each node reports from. It is the request's
+        // source address, not anything the reporter claims.
+        const ipFromHeaders = request.headers.get("CF-Connecting-IP") || (request.headers.get("X-Forwarded-For") || "").split(",")[0].trim();
+        const reporterIp = /^[0-9a-fA-F:.]{1,45}$/.test(ipFromHeaders) ? ipFromHeaders : null;
+        const report = { nodeId, ip: reporterIp, reportedAt: typeof body.reportedAt === "string" ? body.reportedAt : new Date().toISOString(), receivedAt: Date.now(), results };
         await dbPut(env, "node-report:" + nodeId, JSON.stringify(report));
         return jsonResponse({ ok: true });
       }
