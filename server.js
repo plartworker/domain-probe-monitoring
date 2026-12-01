@@ -238,6 +238,28 @@ async function tcpConnectStage(ips) {
   return { available: true, ok: false, latencyMs: lastMs, port: null, ip: null, socket: null, error: lastError };
 }
 
+// Certificate name matching (RFC 6125): an exact name matches,
+// and a "*.example" entry matches exactly one left-most label
+// ("a.example" yes, "a.b.example" no). The previous check was a
+// plain substring test, which wrongly rejected every wildcard
+// cert — e.g. "*.doc.hidns.vip" does cover "lrt.doc.hidns.vip".
+function certNameMatches(names, servername) {
+  const host = String(servername || "").toLowerCase();
+  for (const raw of names) {
+    const n = String(raw || "").toLowerCase();
+    if (!n) continue;
+    if (n === host) return true;
+    if (n.startsWith("*.")) {
+      const suffix = n.slice(2);
+      if (host.endsWith("." + suffix)) {
+        const left = host.slice(0, host.length - suffix.length - 1);
+        if (left && !left.includes(".")) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function tlsHandshake(socket, servername, timeoutMs) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -255,7 +277,9 @@ function tlsHandshake(socket, servername, timeoutMs) {
       const cert = tlsSock.getPeerCertificate(true) || {};
       const days = cert.valid_to ? Math.round((Date.parse(cert.valid_to) - Date.now()) / 86400000) : null;
       const san = cert.subjectaltname || "";
-      const sanOk = san.includes("DNS:" + servername) || (cert.subject && cert.subject.CN === servername);
+      const names = san.split(",").map((x) => x.trim()).filter((x) => x.startsWith("DNS:")).map((x) => x.slice(4));
+      if (cert.subject && cert.subject.CN) names.push(cert.subject.CN);
+      const sanOk = certNameMatches(names, servername);
       done({ ok: true, latencyMs: Date.now() - started, socket: tlsSock, certDays: days, sanOk });
     });
     tlsSock.once("error", (e) => { clearTimeout(t); done({ ok: false, latencyMs: Date.now() - started, error: e.code || e.message }); });
@@ -1004,6 +1028,7 @@ async function reportOnce(baseUrl, nodeId, token) {
       domain: r.domain,
       status: r.status,
       failureStage: r.failureStage || null,
+      reason: typeof r.reason === "string" ? r.reason : null,
       latencyMs: r.latencyMs,
       stageTimings: r.stageTimings || null,
       checkedAt: r.checkedAt,
@@ -1058,4 +1083,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { server, probeDomain, DNS_TYPES };
+module.exports = { server, probeDomain, DNS_TYPES, certNameMatches };

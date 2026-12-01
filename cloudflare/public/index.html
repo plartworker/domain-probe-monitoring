@@ -939,6 +939,7 @@ function nodeLineFor(p) {
     if (!r) return esc(n.nodeId) + " —";
     let s = esc(n.nodeId) + " " + statusLabel(r.status);
     if (r.status === "offline" && r.failureStage) s += "@" + esc(r.failureStage);
+    if (r.status === "offline" && r.reason) s += " (" + esc(r.reason) + ")";
     if (r.checkedAt) s += " " + fmtTime(r.checkedAt);
     return s;
   });

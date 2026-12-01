@@ -1806,6 +1806,7 @@ export default {
             domain,
             status,
             failureStage: typeof r.failureStage === "string" ? r.failureStage : null,
+            reason: typeof r.reason === "string" ? r.reason.slice(0, 200) : null,
             latencyMs: typeof r.latencyMs === "number" && Number.isFinite(r.latencyMs) ? r.latencyMs : null,
             stageTimings: r.stageTimings && typeof r.stageTimings === "object" ? r.stageTimings : null,
             checkedAt: typeof r.checkedAt === "string" ? r.checkedAt : null,
