@@ -56,6 +56,7 @@ label { font-size: 1rem; }
 .bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open { display: block; }
 .bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
 .bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.backup-panel h3 { font-size: 1.375rem; font-weight: 800; }
 .bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open { display: block; }
 .bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row, .backup-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .pwd-panel .row input, .share-panel .row input, .alert-panel input, .backup-panel .row input { width: 100%; }
@@ -269,7 +270,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
     <span class="hint" id="backupExportHint"></span>
   </div>
   <div class="row">
-    <label><span id="backupFileLabel">选择备份文件</span>
+    <label><span id="backupFileLabel">选择导入文件</span>
       <input type="file" id="backupFileInput" accept=".json,application/json">
     </label>
     <span class="hint" id="backupSummary"></span>
@@ -373,7 +374,7 @@ const I18N = {
     authAgain: "再输一次", authNewPassword: "新密码", authSavePassword: "保存密码", authSaveNew: "保存新密码",
     authUnlocked: "已解锁，可以修改。", authNote: "查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。",
     authWrong: "密码不对，请重新输入。", authLocked: "尝试次数过多，已暂时锁定，请稍后再试。", authRequired: "需要管理密码，请先解锁。",
-    backup: "备份配置", backupNote: "导出探针、提醒设置、巡检间隔、背景和事件；导入可恢复。备份不含管理密码，也不含默认背景图。", backupExport: "导出备份", backupExported: "备份已下载", backupFileLabel: "选择备份文件", backupConfirm: "确认导入", backupImported: "已恢复备份", backupInvalid: "不是有效的备份文件", backupSummary: "{n} 个探针 · 提醒：{a} · 间隔：{i} 秒",
+    backup: "备份配置", backupNote: "导出探针、提醒设置、巡检间隔、背景和事件；导入可恢复。备份不含管理密码，也不含默认背景图。", backupExport: "导出备份", backupExported: "备份已下载", backupFileLabel: "选择导入文件", backupConfirm: "确认导入", backupImported: "已恢复备份", backupInvalid: "不是有效的备份文件", backupSummary: "{n} 个探针 · 提醒：{a} · 间隔：{i} 秒",
     authMismatch: "两次输入不一致。", authTooShort: "密码至少 4 位。", authSaved: "密码已保存。", authNeedUnlock: "请先在上方解锁后再修改。", authManage: "管理密码", authUnlockedShort: "已解锁",
     share: "分享状态页", shareStatusLink: "状态页链接", shareBadge: "状态徽章", shareMarkdown: "Markdown", shareHtml: "HTML",
     shareCopyLink: "复制链接", shareOpen: "在新标签页打开", shareCopyMd: "复制 Markdown", shareCopyHtml: "复制 HTML",
@@ -414,7 +415,7 @@ const I18N = {
     authAgain: "Again", authNewPassword: "New password", authSavePassword: "Save password", authSaveNew: "Save new password",
     authUnlocked: "Unlocked. You can now make changes.", authNote: "Viewing needs no password. Changes (add, delete, pause, background, alert settings) need the management password.",
     authWrong: "Wrong password. Try again.", authLocked: "Too many failed attempts. Locked, try again later.", authRequired: "Management password required. Unlock first.",
-    backup: "Backup", backupNote: "Exports probes, alert settings, poll interval, background and events; import restores them. No management password, no default background image.", backupExport: "Export backup", backupExported: "Backup downloaded", backupFileLabel: "Choose a backup file", backupConfirm: "Import", backupImported: "Backup restored", backupInvalid: "Not a valid backup file", backupSummary: "{n} probes · alerts: {a} · interval: {i}s",
+    backup: "Backup", backupNote: "Exports probes, alert settings, poll interval, background and events; import restores them. No management password, no default background image.", backupExport: "Export backup", backupExported: "Backup downloaded", backupFileLabel: "Choose a file to import", backupConfirm: "Import", backupImported: "Backup restored", backupInvalid: "Not a valid backup file", backupSummary: "{n} probes · alerts: {a} · interval: {i}s",
     authMismatch: "Passwords do not match.", authTooShort: "Password must be at least 4 characters.", authSaved: "Password saved.", authNeedUnlock: "Unlock above before making changes.", authManage: "Management password", authUnlockedShort: "Unlocked",
     share: "Share status page", shareStatusLink: "Status page URL", shareBadge: "Status badge", shareMarkdown: "Markdown", shareHtml: "HTML",
     shareCopyLink: "Copy link", shareOpen: "Open in new tab", shareCopyMd: "Copy Markdown", shareCopyHtml: "Copy HTML",
