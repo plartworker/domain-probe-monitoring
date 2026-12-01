@@ -83,6 +83,18 @@ function newProbe(domain) {
     alerted: false,
     alertedLevel: null,
     alertCooldowns: { warning: 0, critical: 0 },
+    // Authority routing (renovation plan §3): which source judged
+    // this probe last — "worker" (this Worker), "node:<id>" (a
+    // reporting node), or "none-stale" (the configured authority
+    // node has gone silent; the verdict is unknown and the streaks
+    // are frozen). The Worker's own result for an authority-judged
+    // round is kept as display-only evidence, never written into
+    // the verdict fields. authorityNode names the configured node
+    // (null when the Worker judges).
+    authority: "worker",
+    authorityNode: null,
+    authorityStaleMs: null,
+    workerEvidence: null,
     history: [], // last 40 statuses, oldest first
     lastResult: null,
   };
@@ -180,6 +192,7 @@ async function loadState(env, options) {
     passwordHash = byKey["admin-password-hash"] || null;
   }
   const settingsRaw = parse("settings");
+  const authorityConfig = parseAuthorityConfig(parse("authority-config"));
   // Self-hosted default background: the image lives in D1 as base64
   // chunks (default-bg-0, default-bg-1, ...) so no single value is
   // huge; a legacy single-row default-background is also accepted.
@@ -211,6 +224,7 @@ async function loadState(env, options) {
     lastFullRoundAt,
     events: Array.isArray(eventsRaw) ? eventsRaw.slice(0, 50) : [],
     alertSettings: normalizeAlertSettings(alertRaw),
+    authorityConfig,
     passwordSet: !!(passwordSalt && passwordHash),
     passwordSalt,
     passwordHash,
@@ -437,6 +451,64 @@ async function checkNodeToken(env, token) {
   return null;
 }
 
+const AUTHORITY_STALE_MS_DEFAULT = 180000;
+
+// Validate the authority-config value (renovation plan §5.2). A
+// missing key, unparseable JSON, or a structurally invalid value all
+// fall back to null (current behavior: every domain is
+// Worker-judged), so a broken config can never break judging. A
+// single malformed mapping entry is dropped; the rest still apply.
+function parseAuthorityConfig(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (raw.version !== undefined && raw.version !== 1) return null;
+  if (raw.authorities !== undefined && (typeof raw.authorities !== "object" || raw.authorities === null || Array.isArray(raw.authorities))) return null;
+  const authorities = {};
+  for (const [domain, entry] of Object.entries(raw.authorities || {})) {
+    if (!entry || typeof entry !== "object") continue;
+    if (entry.type === "worker") authorities[domain] = { type: "worker" };
+    else if (entry.type === "node" && typeof entry.nodeId === "string" && entry.nodeId) authorities[domain] = { type: "node", nodeId: entry.nodeId };
+  }
+  let staleMs = AUTHORITY_STALE_MS_DEFAULT;
+  if (raw.staleMs !== undefined) {
+    if (typeof raw.staleMs !== "number" || !Number.isFinite(raw.staleMs) || raw.staleMs <= 0) return null;
+    staleMs = raw.staleMs;
+  }
+  if (raw.onStale !== undefined && raw.onStale !== "unknown") return null;
+  return { version: 1, authorities, staleMs, onStale: "unknown" };
+}
+
+async function saveAuthorityConfig(env, config) {
+  if (!config) await dbDelete(env, "authority-config");
+  else await dbPut(env, "authority-config", JSON.stringify(config));
+}
+
+// Resolve this round's judging authority for one domain (plan §3.2).
+// Returns { source, verdict, ageMs, staleMs, nodeId, noVerdict }:
+//  - source "worker": this Worker judges (no mapping, an explicit
+//    worker mapping, or the configured node has never reported —
+//    the "nodeId does not exist" fallback of §5.2).
+//  - source "node:<id>": the node's fresh report judges; verdict is
+//    the node's result object for the domain.
+//  - source "none-stale": the configured node has reported before
+//    but its latest report is older than staleMs, or it carries no
+//    verdict for this domain. The Worker must NOT take over: the
+//    verdict is unknown and the streaks freeze. This deliberately
+//    differs from the consensus rule (a silent node drops out and
+//    the Worker decides alone) — for an authority domain the
+//    Worker's own verdict is the untrusted one (plan §3.2).
+export function resolveAuthority(domain, authorityConfig, nodeReports, now) {
+  const mapping = authorityConfig && authorityConfig.authorities && authorityConfig.authorities[domain];
+  if (!mapping || mapping.type === "worker") return { source: "worker", verdict: null, ageMs: 0, staleMs: 0, nodeId: null };
+  const staleMs = authorityConfig.staleMs || AUTHORITY_STALE_MS_DEFAULT;
+  const report = (nodeReports || []).find((n) => n.nodeId === mapping.nodeId);
+  if (!report) return { source: "worker", verdict: null, ageMs: 0, staleMs, nodeId: mapping.nodeId };
+  const ageMs = now - (typeof report.receivedAt === "number" ? report.receivedAt : 0);
+  if (ageMs > staleMs) return { source: "none-stale", verdict: null, ageMs, staleMs, nodeId: mapping.nodeId };
+  const verdict = (report.results || []).find((r) => r.domain === domain) || null;
+  if (!verdict) return { source: "none-stale", verdict: null, ageMs, staleMs, nodeId: mapping.nodeId, noVerdict: true };
+  return { source: "node:" + mapping.nodeId, verdict, ageMs, staleMs, nodeId: mapping.nodeId };
+}
+
 async function readNodeReports(env) {
   const all = await env.PROBE_DB.prepare("SELECT key, value FROM kv_store WHERE key LIKE 'node-report:%'").all();
   const rows = ((all && all.results) || []).map((r) => {
@@ -565,6 +637,11 @@ function collectAlerts(state, checkedDomains) {
     if (!p.alertCooldowns || typeof p.alertCooldowns !== "object") { p.alertCooldowns = { warning: 0, critical: 0 }; changed = true; }
     const cooldowns = p.alertCooldowns;
     const healthy = p.status === "online" || p.status === "degraded";
+    // An authority-judged verdict names its source in the alert text
+    // (plan §3.2 step 3), replacing the consensus note.
+    const authorityNote = p.authority && p.authority.startsWith("node:")
+      ? " (" + p.authority.slice(5) + "节点判定)"
+      : "";
     // Recovery wins over a fresh latency warning in the same round:
     // the probe just came back from an alerted outage.
     if (healthy && p.alerted && (p.consecutiveHealthy || 0) >= RECOVERY_ROUNDS) {
@@ -580,9 +657,9 @@ function collectAlerts(state, checkedDomains) {
         p.alerted = true;
         p.alertedLevel = "critical";
         changed = true;
-        const consensusNote = (p.consensusVoters || 0) > 1
+        const consensusNote = authorityNote || ((p.consensusVoters || 0) > 1
           ? " (多节点共识 " + (p.consensusOffline || 0) + "/" + p.consensusVoters + " 离线)"
-          : "";
+          : "");
         jobs.push({ level: "critical", kind: "down", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 在线 → 离线 (" + (p.failureStage || "?") + " 层: " + (p.lastResult ? p.lastResult.reason : "") + ")" + consensusNote + " (" + alertTime(p.lastCheckAt) + ")" });
       }
       continue;
@@ -594,7 +671,7 @@ function collectAlerts(state, checkedDomains) {
         p.alerted = true;
         p.alertedLevel = level;
         changed = true;
-        jobs.push({ level, kind: "latency", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 延迟告警 (" + level + "): " + stageTimingSummary(p.stageTimings) + " (" + alertTime(p.lastCheckAt) + ")" });
+        jobs.push({ level, kind: "latency", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 延迟告警 (" + level + "): " + stageTimingSummary(p.stageTimings) + authorityNote + " (" + alertTime(p.lastCheckAt) + ")" });
       }
     }
   }
@@ -1039,12 +1116,111 @@ async function runProbeRound(state, domains) {
 // that are paused in that list. nodeReports (fresh or stale, the
 // verdict filters by age) feed the per-probe consensus verdict.
 // Returns the status-transition events.
-function applyRoundResults(probes, pairs, nodeReports) {
+// Map a node's report result onto the probe-result shape the card,
+// history, stats and streaks consume (plan §3.2 step 3). The verdict
+// decides status, latency, failure stage and reason; the DNS facts
+// (resolved address, methods, targets, channels) come from the
+// Worker's own probe of the same round — resolution is not the
+// verdict, and the evidence is labelled as such on the card.
+function verdictResult(domain, verdict, evidence) {
+  return {
+    domain,
+    status: verdict.status,
+    reason: verdict.reason,
+    failureStage: verdict.failureStage,
+    stageTimings: verdict.stageTimings || null,
+    latencyMs: verdict.latencyMs,
+    latencyLevel: stageLatencyLevel(verdict.stageTimings),
+    checkedAt: verdict.checkedAt,
+    certDays: null,
+    certExpiring: false,
+    resolvedIp: evidence ? evidence.resolvedIp : null,
+    resolutionMethods: evidence ? evidence.resolutionMethods : [],
+    targets: evidence ? (evidence.targets || []) : [],
+    channels: evidence ? (evidence.channels || null) : null,
+    httpStatus: null,
+    authoritySource: "node",
+  };
+}
+
+// A stale-authority round (plan §3.2 step 4): the verdict is unknown,
+// the streaks/history/check count freeze, and the Worker's own result
+// — even an online one — must not take over. Only the status, the
+// synthetic reason and the evidence pointer move.
+function applyStaleAuthority(probe, evidence, resolution) {
+  const previous = probe.status;
+  probe.status = "unknown";
+  probe.authority = "none-stale";
+  probe.authorityNode = resolution.nodeId || null;
+  probe.authorityStaleMs = resolution.ageMs;
+  probe.workerEvidence = evidence || null;
+  probe.divergent = false;
+  probe.consensusVoters = 0;
+  probe.consensusOffline = 0;
+  probe.failureStage = null;
+  probe.stageTimings = null;
+  probe.latencyLevel = "none";
+  probe.lastCheckAt = evidence ? evidence.checkedAt : probe.lastCheckAt;
+  probe.lastResult = {
+    domain: probe.domain,
+    status: "unknown",
+    reason: resolution.noVerdict
+      ? "Authority node reported no verdict for this domain: " + resolution.nodeId
+      : "Authority node unreachable: " + resolution.nodeId,
+    failureStage: null,
+    stageTimings: null,
+    latencyMs: null,
+    latencyLevel: "none",
+    checkedAt: evidence ? evidence.checkedAt : new Date().toISOString(),
+    certDays: null,
+    certExpiring: false,
+    resolvedIp: evidence ? evidence.resolvedIp : null,
+    resolutionMethods: evidence ? evidence.resolutionMethods : [],
+    targets: evidence ? (evidence.targets || []) : [],
+    channels: evidence ? (evidence.channels || null) : null,
+    httpStatus: null,
+    authoritySource: "none-stale",
+  };
+  if (previous !== "unknown") {
+    return { domain: probe.domain, from: previous, to: "unknown", at: probe.lastResult.checkedAt, stage: null, reason: probe.lastResult.reason };
+  }
+  return null;
+}
+
+function applyRoundResults(probes, pairs, nodeReports, authorityConfig) {
   const events = [];
   const now = Date.now();
-  for (const { domain, result } of pairs) {
+  for (const pair of pairs) {
+    const { domain, result } = pair;
     const probe = probes.find((p) => p.domain === domain);
     if (!probe || probe.paused) continue;
+    const resolution = resolveAuthority(domain, authorityConfig, nodeReports, now);
+    if (resolution.source === "none-stale") {
+      // The whole round's accumulation is skipped for this domain:
+      // the pair carries the synthetic unknown result, which the
+      // daily-stats pass already ignores, and no history or streak
+      // entry is written.
+      probe.authorityNode = resolution.nodeId || null;
+      const ev = applyStaleAuthority(probe, result, resolution);
+      pair.result = probe.lastResult;
+      if (ev) events.push(ev);
+      continue;
+    }
+    if (resolution.source !== "worker") {
+      pair.result = verdictResult(domain, resolution.verdict, result);
+      pair.workerResult = result;
+      const ev = applyResult(probe, pair.result, null);
+      probe.authority = resolution.source;
+      probe.authorityNode = resolution.nodeId || null;
+      probe.authorityStaleMs = null;
+      probe.workerEvidence = result;
+      if (ev) events.push(ev);
+      continue;
+    }
+    probe.authority = "worker";
+    probe.authorityNode = null;
+    probe.authorityStaleMs = null;
+    probe.workerEvidence = null;
     const ev = applyResult(probe, result, consensusFor(domain, result.status, nodeReports, now));
     if (ev) events.push(ev);
   }
@@ -1243,7 +1419,7 @@ async function runDueRound(env, state, domains, force) {
     let applied = null;
     for (let attempt = 0; attempt < 3 && !applied; attempt++) {
       const fresh = await loadState(env, { skipBackgroundChunks: true });
-      const events = applyRoundResults(fresh.probes, pairs, nodeReports);
+      const events = applyRoundResults(fresh.probes, pairs, nodeReports, fresh.authorityConfig);
       if (await casSaveProbes(env, fresh.probesRaw, fresh.probes)) {
         saved = true;
         const merged = appendEvents(fresh, events);
@@ -1289,6 +1465,10 @@ function publicProbe(p) {
     divergent: p.divergent === true,
     consensusVoters: p.consensusVoters || 0,
     consensusOffline: p.consensusOffline || 0,
+    authority: p.authority || "worker",
+    authorityNode: p.authorityNode || null,
+    authorityStaleMs: p.authorityStaleMs != null ? p.authorityStaleMs : null,
+    workerEvidence: p.workerEvidence || null,
     failureStage: p.failureStage || null,
     stageTimings: p.stageTimings || null,
     certDays: p.certDays != null ? p.certDays : null,
@@ -1483,7 +1663,7 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 'function label(s) { return { online: t("onlineS"), degraded: t("degradedS"), offline: t("offlineS"), unknown: t("unknownS") }[s] || s; }\n' +
 'function fmtTime(iso) { var d = new Date(iso); if (isNaN(d)) return "—"; function p(n) { return String(n).padStart(2, "0"); } return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()); }\n' +
 'function stageLine(p) { var r = p.lastResult; if (!r || !r.stageTimings) return ""; var tm = r.stageTimings; function f(v) { return typeof v === "number" ? v + "ms" : "—"; } var s = "DNS " + f(tm.dnsMs) + " · TCP " + f(tm.tcpMs) + " · TLS " + f(tm.tlsMs) + " · TTFB " + f(tm.ttfbMs); if (r.httpStatus != null) s += " · HTTP " + r.httpStatus; if (p.certExpiring) s += " · " + t("certExpiring"); else if (typeof p.certDays === "number") s += " · " + t("certLeft").replace("{n}", String(p.certDays)); return s; }\n' +
-'function translateReason(reason) { if (lang !== "zh" || !reason) return reason || ""; if (reason === "No conclusive result") return "无确定结果"; if (reason === "DNS channels failed; cannot confirm") return "DNS 通道失败；无法确认"; if (reason === "NXDOMAIN: no A/AAAA/CNAME record") return "NXDOMAIN：无 A/AAAA/CNAME 记录"; if (reason === "SERVFAIL: no A/AAAA/CNAME record") return "SERVFAIL：无 A/AAAA/CNAME 记录"; if (reason === "No A/AAAA/CNAME record") return "无 A/AAAA/CNAME 记录"; if (reason === "TLS certificate expired") return "TLS 证书已过期"; if (reason === "TLS certificate does not match this domain") return "TLS 证书与该域名不匹配"; var m = reason.match(/^TCP connect failed: (.+)$/); if (m) return "TCP 连接失败：" + m[1]; m = reason.match(/^TLS handshake failed: (.+)$/); if (m) return "TLS 握手失败：" + m[1]; m = reason.match(/^HTTP request failed: (.+)$/); if (m) return "HTTP 请求失败：" + m[1]; m = reason.match(/^HTTP status (\\d+) not allowed$/); if (m) return "HTTP 状态码 " + m[1] + " 不在允许范围"; m = reason.match(/^Stages passed: DNS (.+), TCP (\\S+), (TLS|plain HTTP), HTTP (\\d+)(.*)$/); if (m) { var tail = m[5].replace(", CERT_EXPIRING", "，证书即将过期").replace(", latency warning", "，延迟警告").replace(", latency critical", "，延迟严重"); return "四层全部通过：DNS " + m[1] + "，TCP " + m[2] + "，" + (m[3] === "TLS" ? "TLS" : "纯 HTTP") + "，HTTP " + m[4] + tail; } return reason; }\n' +
+'function translateReason(reason) { if (lang !== "zh" || !reason) return reason || ""; if (reason === "No conclusive result") return "无确定结果"; if (reason === "DNS channels failed; cannot confirm") return "DNS 通道失败；无法确认"; if (reason === "NXDOMAIN: no A/AAAA/CNAME record") return "NXDOMAIN：无 A/AAAA/CNAME 记录"; if (reason === "SERVFAIL: no A/AAAA/CNAME record") return "SERVFAIL：无 A/AAAA/CNAME 记录"; if (reason === "No A/AAAA/CNAME record") return "无 A/AAAA/CNAME 记录"; if (reason === "TLS certificate expired") return "TLS 证书已过期"; if (reason === "TLS certificate does not match this domain") return "TLS 证书与该域名不匹配"; var m = reason.match(/^TCP connect failed: (.+)$/); if (m) return "TCP 连接失败：" + m[1]; m = reason.match(/^TLS handshake failed: (.+)$/); if (m) return "TLS 握手失败：" + m[1]; m = reason.match(/^HTTP request failed: (.+)$/); if (m) return "HTTP 请求失败：" + m[1]; m = reason.match(/^HTTP status (\\d+) not allowed$/); if (m) return "HTTP 状态码 " + m[1] + " 不在允许范围"; m = reason.match(/^Stages passed: DNS (.+), TCP (\\S+), (TLS|plain HTTP), HTTP (\\d+)(.*)$/); if (m) { var tail = m[5].replace(", CERT_EXPIRING", "，证书即将过期").replace(", latency warning", "，延迟警告").replace(", latency critical", "，延迟严重"); return "四层全部通过：DNS " + m[1] + "，TCP " + m[2] + "，" + (m[3] === "TLS" ? "TLS" : "纯 HTTP") + "，HTTP " + m[4] + tail; } m = reason.match(/^Authority node unreachable: (.+)$/); if (m) return "权威节点失联：" + m[1]; m = reason.match(/^Authority node reported no verdict for this domain: (.+)$/); if (m) return "权威节点未上报该域名：" + m[1]; return reason; }\n' +
 'function reasonText(p) { var r = p.lastResult; if (!r) return t("noData"); if (p.failureStage) return t("stageFailed").replace("{stage}", p.failureStage) + " — " + translateReason(r.reason || ""); var methods = p.resolutionMethods || []; if ((p.status === "online" || p.status === "degraded") && methods.length) { var targets = r.targets || []; var names = methods.map(function (m) { return m + " " + t("record"); }).join(" / "); var resolved = ""; if (targets.length > 1) resolved = t("resolvedTo") + " " + targets[0] + " " + t("etcAddresses").replace("{n}", String(targets.length)); else if (targets.length === 1) resolved = t("resolvedTo") + " " + targets[0]; return t("stagesPassed") + "（" + names + "）：" + resolved; } return translateReason(r.reason || ""); }\n' +
 'function render(probes) {\n' +
 '  var RANK = { online: 0, degraded: 1, unknown: 2, offline: 3 };\n' +
@@ -1559,6 +1739,7 @@ function buildConfigBackup(state) {
     background: state.background,
     events: state.events,
     countDate: state.countDate,
+    authorityConfig: state.authorityConfig || null,
   };
 }
 
@@ -1601,6 +1782,15 @@ function validateConfigBackup(body) {
     data.events = body.events.filter((e) => e && typeof e === "object").slice(0, 50);
   }
   if (typeof body.countDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.countDate)) data.countDate = body.countDate;
+  if (body.authorityConfig !== undefined) {
+    if (body.authorityConfig === null) {
+      data.authorityConfig = null;
+    } else {
+      const cfg = parseAuthorityConfig(body.authorityConfig);
+      if (!cfg) return { error: "Backup authority config is invalid" };
+      data.authorityConfig = cfg;
+    }
+  }
   return { data };
 }
 
@@ -1714,7 +1904,8 @@ export default {
         if (d.background) await dbPut(env, "background", JSON.stringify(d.background));
         if (d.events) await saveEvents(env, d.events);
         if (d.countDate) await dbPut(env, "count-date", d.countDate);
-        return jsonResponse({ ok: true, restored: { probes: d.probes.length, dropped: d.dropped, alerts: d.alertSettings ? d.alertSettings.type : "unchanged" } });
+        if (d.authorityConfig !== undefined) await saveAuthorityConfig(env, d.authorityConfig);
+        return jsonResponse({ ok: true, restored: { probes: d.probes.length, dropped: d.dropped, alerts: d.alertSettings ? d.alertSettings.type : "unchanged", authority: d.authorityConfig === undefined ? "unchanged" : (d.authorityConfig ? "set" : "cleared") } });
       }
 
       if (pathname === "/api/stats" && request.method === "GET") {
@@ -1751,6 +1942,30 @@ export default {
         const now = Date.now();
         const nodes = await readNodeReports(env);
         return jsonResponse({ nodes: nodes.map((n) => ({ ...n, ageMs: now - (typeof n.receivedAt === "number" ? n.receivedAt : 0), stale: now - (typeof n.receivedAt === "number" ? n.receivedAt : 0) > NODE_STALE_MS })) });
+      }
+
+      // Authority routing (plan §3/§5.2): which node judges which
+      // domain. Reading is open; writing is a POST, so the mutation
+      // guard above already checked the management password. A null
+      // body clears the key (rollback to Worker judging).
+      if (pathname === "/api/authority" && request.method === "GET") {
+        return jsonResponse({ authorityConfig: state.authorityConfig || null });
+      }
+      if (pathname === "/api/authority" && request.method === "POST") {
+        let body;
+        try {
+          body = await readJsonBody(request);
+        } catch {
+          return jsonResponse({ error: "Invalid JSON" }, 400);
+        }
+        if (body === null) {
+          await saveAuthorityConfig(env, null);
+          return jsonResponse({ authorityConfig: null });
+        }
+        const cfg = parseAuthorityConfig(body);
+        if (!cfg) return jsonResponse({ error: "Invalid authority config" }, 400);
+        await saveAuthorityConfig(env, cfg);
+        return jsonResponse({ authorityConfig: cfg });
       }
 
       // Issuing and removing node tokens are management changes, so
