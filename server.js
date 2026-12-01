@@ -579,9 +579,24 @@ function persistDailyStats() { saveJson(DAILY_STATS_FILE, dailyStats); }
 function dateKeyDaysAgo(n) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() - n * 86400000));
 }
+const STAGE_KEYS = ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"];
+function stageAverages(stages) {
+  const out = {};
+  for (const key of STAGE_KEYS) {
+    const st = stages && stages[key];
+    const n = st && typeof st.n === "number" && Number.isFinite(st.n) ? st.n : 0;
+    out[key] = n ? Math.round(st.sum / n) : null;
+  }
+  return out;
+}
 function sanitizeDailyRec(raw) {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
-  return { checks: num(raw.checks), up: num(raw.up), sumMs: num(raw.sumMs), samples: num(raw.samples) };
+  const stage = (v) => ({ sum: num(v && v.sum), n: Math.floor(num(v && v.n)) });
+  const stages = r.stages && typeof r.stages === "object" ? r.stages : {};
+  const out = { checks: num(r.checks), up: num(r.up), sumMs: num(r.sumMs), samples: num(r.samples), stages: {} };
+  for (const key of STAGE_KEYS) out.stages[key] = stage(stages[key]);
+  return out;
 }
 function recordDailyStats(results) {
   try {
@@ -596,6 +611,13 @@ function recordDailyStats(results) {
       rec.checks += 1;
       if (result.status === "online" || result.status === "degraded") rec.up += 1;
       if (typeof result.latencyMs === "number" && Number.isFinite(result.latencyMs)) { rec.sumMs += result.latencyMs; rec.samples += 1; }
+      const tm = result.stageTimings;
+      if (tm && typeof tm === "object") {
+        for (const key of STAGE_KEYS) {
+          const v = tm[key];
+          if (typeof v === "number" && Number.isFinite(v) && v >= 0) { rec.stages[key].sum += v; rec.stages[key].n += 1; }
+        }
+      }
       dailyStats[key] = rec;
       changed = true;
     }
@@ -613,8 +635,10 @@ function readDailyStats(domain, days) {
       up: rec.up,
       sumMs: rec.sumMs,
       samples: rec.samples,
+      stages: rec.stages,
       availability: rec.checks ? Math.round((rec.up / rec.checks) * 1000) / 10 : null,
       avgLatencyMs: rec.samples ? Math.round(rec.sumMs / rec.samples) : null,
+      stageAvgMs: stageAverages(rec.stages),
     });
   }
   return rows;
@@ -980,9 +1004,12 @@ const server = http.createServer(async (req, res) => {
       const days = Math.min(31, Math.max(1, parseInt(url.searchParams.get("days") || "30", 10) || 30));
       const rows = readDailyStats(domain, days);
       let checks = 0, up = 0, sumMs = 0, samples = 0;
+      const stageSums = {};
+      for (const key of STAGE_KEYS) stageSums[key] = { sum: 0, n: 0 };
       const series = rows.map((r) => {
         checks += r.checks; up += r.up; sumMs += r.sumMs; samples += r.samples;
-        return { date: r.date, checks: r.checks, up: r.up, availability: r.availability, avgLatencyMs: r.avgLatencyMs };
+        for (const key of STAGE_KEYS) { stageSums[key].sum += r.stages[key].sum; stageSums[key].n += r.stages[key].n; }
+        return { date: r.date, checks: r.checks, up: r.up, availability: r.availability, avgLatencyMs: r.avgLatencyMs, stageAvgMs: r.stageAvgMs };
       });
       sendJson(res, 200, {
         domain,
@@ -991,6 +1018,7 @@ const server = http.createServer(async (req, res) => {
         up,
         availability: checks ? Math.round((up / checks) * 1000) / 10 : null,
         avgLatencyMs: samples ? Math.round(sumMs / samples) : null,
+        stageAvgMs: stageAverages(stageSums),
         series,
       });
       return;

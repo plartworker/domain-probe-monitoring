@@ -1371,19 +1371,42 @@ async function claimRound(env, now, intervalMs) {
 
 // Daily history stats (7/30-day availability + latency charts).
 // One small aggregate row per probe per day (Asia/Shanghai):
-//   daily:<domain>:<YYYY-MM-DD> -> {checks, up, sumMs, samples}
+//   daily:<domain>:<YYYY-MM-DD> -> {checks, up, sumMs, samples,
+//     stages: {dnsMs: {sum, n}, tcpMs: {sum, n}, tlsMs: {sum, n},
+//     ttfbMs: {sum, n}}}
 // "up" means the round's status was online or degraded, the same
 // definition as the online stat card and the last-40 availability.
 // Unknown rounds are inconclusive and count for neither side.
-// Rows are kept 35 days (30-day views plus a margin); older rows
-// are pruned once a day by scheduled().
+// The stage sums accumulate the final result's stageTimings (the
+// verdict's timings for authority-judged domains, the Worker's own
+// otherwise), skipping unmeasured stages (null), so the per-stage
+// trend chart shows daily averages per measured stage only. Rows
+// written before stages existed sanitize to zeroed stage sums and
+// read back as null averages. Rows are kept 35 days (30-day views
+// plus a margin); older rows are pruned once a day by scheduled().
+const STAGE_KEYS = ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"];
+
+function stageAverages(stages) {
+  const out = {};
+  for (const key of STAGE_KEYS) {
+    const st = stages && stages[key];
+    const n = st && typeof st.n === "number" && Number.isFinite(st.n) ? st.n : 0;
+    out[key] = n ? Math.round(st.sum / n) : null;
+  }
+  return out;
+}
 function dateKeyDaysAgo(n) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() - n * 86400000));
 }
 
 function sanitizeDailyRec(raw) {
+  const r = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
-  return { checks: num(raw.checks), up: num(raw.up), sumMs: num(raw.sumMs), samples: num(raw.samples) };
+  const stage = (v) => ({ sum: num(v && v.sum), n: Math.floor(num(v && v.n)) });
+  const stages = r.stages && typeof r.stages === "object" ? r.stages : {};
+  const out = { checks: num(r.checks), up: num(r.up), sumMs: num(r.sumMs), samples: num(r.samples), stages: {} };
+  for (const key of STAGE_KEYS) out.stages[key] = stage(stages[key]);
+  return out;
 }
 
 async function recordDailyStats(env, pairs, probes) {
@@ -1400,7 +1423,7 @@ async function recordDailyStats(env, pairs, probes) {
       const key = "daily:" + domain + ":" + date;
       const up = result.status === "online" || result.status === "degraded" ? 1 : 0;
       const lat = typeof result.latencyMs === "number" && Number.isFinite(result.latencyMs) ? result.latencyMs : null;
-      let rec = { checks: 0, up: 0, sumMs: 0, samples: 0 };
+      let rec = sanitizeDailyRec({});
       try {
         const row = await env.PROBE_DB.prepare("SELECT value FROM kv_store WHERE key = ?1").bind(key).first();
         if (row && typeof row.value === "string") rec = sanitizeDailyRec(JSON.parse(row.value));
@@ -1408,6 +1431,13 @@ async function recordDailyStats(env, pairs, probes) {
       rec.checks += 1;
       rec.up += up;
       if (lat !== null) { rec.sumMs += lat; rec.samples += 1; }
+      const tm = result.stageTimings;
+      if (tm && typeof tm === "object") {
+        for (const key of STAGE_KEYS) {
+          const v = tm[key];
+          if (typeof v === "number" && Number.isFinite(v) && v >= 0) { rec.stages[key].sum += v; rec.stages[key].n += 1; }
+        }
+      }
       await dbPut(env, key, JSON.stringify(rec));
     }
   } catch { /* stats are best-effort */ }
@@ -1424,7 +1454,7 @@ async function readDailyStats(env, domain, days) {
         return { date, ...rec };
       }
     } catch { /* fall through to the empty day */ }
-    return { date, checks: 0, up: 0, sumMs: 0, samples: 0 };
+    return { date, ...sanitizeDailyRec({}) };
   }));
   return rows;
 }
@@ -1986,17 +2016,21 @@ export default {
         const days = Math.min(31, Math.max(1, parseInt(url.searchParams.get("days") || "30", 10) || 30));
         const rows = await readDailyStats(env, domain, days);
         let checks = 0, up = 0, sumMs = 0, samples = 0;
+        const stageSums = {};
+        for (const key of STAGE_KEYS) stageSums[key] = { sum: 0, n: 0 };
         const series = rows.map((r) => {
           checks += r.checks;
           up += r.up;
           sumMs += r.sumMs;
           samples += r.samples;
+          for (const key of STAGE_KEYS) { stageSums[key].sum += r.stages[key].sum; stageSums[key].n += r.stages[key].n; }
           return {
             date: r.date,
             checks: r.checks,
             up: r.up,
             availability: r.checks ? Math.round((r.up / r.checks) * 1000) / 10 : null,
             avgLatencyMs: r.samples ? Math.round(r.sumMs / r.samples) : null,
+            stageAvgMs: stageAverages(r.stages),
           };
         });
         return jsonResponse({
@@ -2006,6 +2040,7 @@ export default {
           up,
           availability: checks ? Math.round((up / checks) * 1000) / 10 : null,
           avgLatencyMs: samples ? Math.round(sumMs / samples) : null,
+          stageAvgMs: stageAverages(stageSums),
           series,
         });
       }

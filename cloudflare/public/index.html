@@ -126,6 +126,10 @@ label { font-size: 1rem; }
 .stats-legend { display: flex; gap: 14px; font-size: 0.857rem; color: #6b7280; margin-bottom: 6px; }
 .stats-legend i.bar { display: inline-block; width: 10px; height: 10px; background: #3b82f6; border-radius: 2px; margin-right: 4px; }
 .stats-legend i.line { display: inline-block; width: 14px; height: 2px; background: #f59e0b; vertical-align: middle; margin-right: 4px; }
+.stats-legend i.dns { display: inline-block; width: 14px; height: 2px; background: #2563eb; vertical-align: middle; margin-right: 4px; }
+.stats-legend i.tcp { display: inline-block; width: 14px; height: 2px; background: #16a34a; vertical-align: middle; margin-right: 4px; }
+.stats-legend i.tls { display: inline-block; width: 14px; height: 2px; background: #9333ea; vertical-align: middle; margin-right: 4px; }
+.stats-legend i.ttfb { display: inline-block; width: 14px; height: 2px; background: #f59e0b; vertical-align: middle; margin-right: 4px; }
 #statsChart { margin-bottom: 8px; }
 #statsChart svg { width: 100%; height: auto; display: block; }
 .nodes-panel { width: min(480px, calc(100vw - 2rem)); }
@@ -373,8 +377,13 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
     <button type="button" id="stats7Btn">7 天</button>
     <button type="button" id="stats30Btn" class="primary">30 天</button>
   </div>
+  <div class="stats-range" role="group">
+    <button type="button" id="statsViewAvailBtn" class="primary">可用率</button>
+    <button type="button" id="statsViewStagesBtn">分阶段延迟</button>
+  </div>
   <div class="stats-nums" id="statsSummary"></div>
   <div class="stats-legend" id="statsLegend"><span><i class="bar"></i><span id="statsLegendAvail">可用率</span></span><span><i class="line"></i><span id="statsLegendLat">延迟</span></span></div>
+  <div class="stats-legend" id="statsStageLegend" style="display:none"><span><i class="dns"></i>DNS</span><span><i class="tcp"></i>TCP</span><span><i class="tls"></i>TLS</span><span><i class="ttfb"></i>TTFB</span></div>
   <div id="statsChart"></div>
   <span class="hint" id="statsHint"></span>
   <div class="row"><button id="statsPanelCloseBtn" type="button">关闭</button></div>
@@ -468,6 +477,7 @@ const I18N = {
     channelDetails: "通道详情", pause: "暂停", resume: "恢复", del: "删除",
     stats: "历史统计", statsUptime: "可用率", statsAvgLatency: "平均延迟", statsChecks: "检查次数",
     stats7: "7 天", stats30: "30 天", statsEmpty: "暂无历史数据，统计从今天开始积累。", statsLatency: "延迟",
+    statsViewAvail: "可用率", statsViewStages: "分阶段延迟", statsStagesEmpty: "分阶段数据从本次更新后开始积累，暂无可画的分段记录。",
     nodes: "节点", nodesNone: "暂无节点", nodesEmpty: "暂无节点上报。先签发一个令牌，再到节点机器上运行 reporter。", nodesIssue: "签发令牌",
     nodesNodeId: "节点 ID（如：法兰克福），留空自动生成", nodesTokenOnce: "令牌只显示一次，请立即复制保存。",
     nodesLastReport: "最后上报", nodesJustNow: "刚刚", nodesAgo: "{n} 分钟前", nodesStale: "失联",
@@ -519,6 +529,7 @@ const I18N = {
     channelDetails: "Channel details", pause: "Pause", resume: "Resume", del: "Delete",
     stats: "History", statsUptime: "Uptime", statsAvgLatency: "Avg latency", statsChecks: "Checks",
     stats7: "7 days", stats30: "30 days", statsEmpty: "No history yet — stats accumulate from today.", statsLatency: "Latency",
+    statsViewAvail: "Availability", statsViewStages: "Stage latency", statsStagesEmpty: "Stage breakdowns accumulate from this update — no stage records yet.",
     nodes: "Nodes", nodesNone: "No nodes", nodesEmpty: "No node reports yet. Issue a token, then run the reporter on the node machine.", nodesIssue: "Issue token",
     nodesNodeId: "Node ID (e.g. frankfurt), blank for auto", nodesTokenOnce: "The token is shown only once — copy it now.",
     nodesLastReport: "Last report", nodesJustNow: "just now", nodesAgo: "{n}m ago", nodesStale: "unreachable",
@@ -885,7 +896,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeChann
 // fed by GET /api/stats (daily aggregates accumulated server-side
 // from every probe round). History starts the day this ships; days
 // before that have no rows and render as empty slots.
-let statsPanelDomain = null, statsDays = 30, lastStatsData = null;
+let statsPanelDomain = null, statsDays = 30, lastStatsData = null, statsView = "avail";
 function openStatsPanel(domain) {
   statsPanelDomain = domain;
   $("statsPanelTitle").textContent = t("stats") + " - " + domain;
@@ -967,6 +978,14 @@ function setStatsRange(days) {
 }
 $("stats7Btn").addEventListener("click", () => setStatsRange(7));
 $("stats30Btn").addEventListener("click", () => setStatsRange(30));
+function setStatsView(view) {
+  statsView = view;
+  $("statsViewAvailBtn").classList.toggle("primary", view === "avail");
+  $("statsViewStagesBtn").classList.toggle("primary", view === "stages");
+  if (lastStatsData) renderStats(lastStatsData); else loadStats();
+}
+$("statsViewAvailBtn").addEventListener("click", () => setStatsView("avail"));
+$("statsViewStagesBtn").addEventListener("click", () => setStatsView("stages"));
 async function loadStats() {
   if (!statsPanelDomain) return;
   $("statsHint").textContent = "";
@@ -976,15 +995,77 @@ async function loadStats() {
   } catch (err) { $("statsHint").textContent = String((err && err.message) || err); }
 }
 function renderStats(data) {
-  $("statsSummary").innerHTML =
-    '<span class="num"><b>' + (data.availability == null ? "—" : data.availability + "%") + "</b><span>" + esc(t("statsUptime")) + "</span></span>" +
-    '<span class="num"><b>' + (data.avgLatencyMs == null ? "—" : data.avgLatencyMs + " ms") + "</b><span>" + esc(t("statsAvgLatency")) + "</span></span>" +
-    '<span class="num"><b>' + data.checks + "</b><span>" + esc(t("statsChecks")) + "</span></span>";
-  $("statsLegend").style.display = data.checks ? "flex" : "none";
+  const stages = statsView === "stages";
+  if (stages) {
+    const avg = data.stageAvgMs || {};
+    $("statsSummary").innerHTML =
+      BAND_STAGES.map((key) => '<span class="num"><b>' + (avg[key] == null ? "—" : avg[key] + " ms") + "</b><span>" + key.replace("Ms", "").toUpperCase() + "</span></span>").join("") +
+      '<span class="num"><b>' + data.checks + "</b><span>" + esc(t("statsChecks")) + "</span></span>";
+  } else {
+    $("statsSummary").innerHTML =
+      '<span class="num"><b>' + (data.availability == null ? "—" : data.availability + "%") + "</b><span>" + esc(t("statsUptime")) + "</span></span>" +
+      '<span class="num"><b>' + (data.avgLatencyMs == null ? "—" : data.avgLatencyMs + " ms") + "</b><span>" + esc(t("statsAvgLatency")) + "</span></span>" +
+      '<span class="num"><b>' + data.checks + "</b><span>" + esc(t("statsChecks")) + "</span></span>";
+  }
+  $("statsLegend").style.display = data.checks && !stages ? "flex" : "none";
+  $("statsStageLegend").style.display = data.checks && stages ? "flex" : "none";
   if (!data.checks) { $("statsChart").innerHTML = ""; $("statsHint").textContent = t("statsEmpty"); return; }
+  if (stages) {
+    const hasStageData = data.series.some((d) => d.stageAvgMs && BAND_STAGES.some((k) => d.stageAvgMs[k] != null));
+    if (!hasStageData) { $("statsChart").innerHTML = ""; $("statsHint").textContent = t("statsStagesEmpty"); return; }
+    $("statsHint").textContent = "";
+    $("statsChart").innerHTML = stageSvg(data.series);
+    return;
+  }
   $("statsHint").textContent = "";
   $("statsChart").innerHTML = statsSvg(data.series);
 }
+// Per-stage latency trend: one line per measured stage, daily
+// averages from /api/stats. A day with no sample for a stage
+// breaks that stage's line (no dot, no interpolation across the
+// gap); a stage that is never measured (e.g. TCP on the Worker)
+// simply has no line until it reports data.
+const STAGE_COLORS = { dnsMs: "#2563eb", tcpMs: "#16a34a", tlsMs: "#9333ea", ttfbMs: "#f59e0b" };
+const STAGE_LABELS = { dnsMs: "DNS", tcpMs: "TCP", tlsMs: "TLS", ttfbMs: "TTFB" };
+function stageSvg(series) {
+  const W = 560, H = 190, L = 34, R = 34, T = 12, B = 24;
+  const pw = W - L - R, ph = H - T - B;
+  const n = series.length, slot = pw / n;
+  const val = (d, key) => (d.stageAvgMs && typeof d.stageAvgMs[key] === "number" ? d.stageAvgMs[key] : null);
+  const maxStage = Math.max(100, ...series.flatMap((d) => BAND_STAGES.map((k) => val(d, k) || 0)));
+  const x = (i) => L + slot * i + slot / 2;
+  const y = (ms) => T + ph * (1 - (ms || 0) / maxStage);
+  let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img">';
+  [0, 50, 100].forEach((g) => {
+    const yy = T + ph * (1 - g / 100);
+    s += '<line x1="' + L + '" y1="' + yy + '" x2="' + (W - R) + '" y2="' + yy + '" stroke="#e5e7eb"/>';
+    s += '<text x="' + (L - 5) + '" y="' + (yy + 3) + '" text-anchor="end" font-size="10" fill="#9ca3af">' + Math.round(maxStage * g / 100) + "</text>";
+  });
+  series.forEach((d, i) => {
+    if (!d.checks) s += '<line x1="' + x(i).toFixed(1) + '" y1="' + (T + ph - 3) + '" x2="' + x(i).toFixed(1) + '" y2="' + (T + ph) + '" stroke="#d1d5db"/>';
+  });
+  for (const key of BAND_STAGES) {
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) s += '<polyline points="' + run.join(" ") + '" fill="none" stroke="' + STAGE_COLORS[key] + '" stroke-width="1.5"/>';
+      run = [];
+    };
+    series.forEach((d, i) => {
+      const v = val(d, key);
+      if (v == null) { flush(); return; }
+      run.push(x(i).toFixed(1) + "," + y(v).toFixed(1));
+      s += '<circle cx="' + x(i).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="2.5" fill="' + STAGE_COLORS[key] + '"><title>' + d.date + " " + STAGE_LABELS[key] + " " + v + " ms</title></circle>";
+    });
+    flush();
+  }
+  const labelIdx = [0, Math.floor((n - 1) / 2), n - 1].filter((v, k, a) => a.indexOf(v) === k);
+  labelIdx.forEach((i) => {
+    s += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="10" fill="#9ca3af">' + series[i].date.slice(5) + "</text>";
+  });
+  s += "</svg>";
+  return s;
+}
+
 function statsSvg(series) {
   const W = 560, H = 190, L = 34, R = 34, T = 12, B = 24;
   const pw = W - L - R, ph = H - T - B;
@@ -1561,6 +1642,7 @@ function applyLang() {
   $("backupImportBtn").textContent = t("backupConfirm");
   $("statsPanel").setAttribute("aria-label", t("stats"));
   $("stats7Btn").textContent = t("stats7"); $("stats30Btn").textContent = t("stats30");
+  $("statsViewAvailBtn").textContent = t("statsViewAvail"); $("statsViewStagesBtn").textContent = t("statsViewStages");
   $("statsLegendAvail").textContent = t("statsUptime"); $("statsLegendLat").textContent = t("statsLatency");
   $("statsPanelCloseBtn").textContent = t("close");
   if (statsPanelDomain) { $("statsPanelTitle").textContent = t("stats") + " - " + statsPanelDomain; if (lastStatsData) renderStats(lastStatsData); }
