@@ -54,6 +54,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+User=ubuntu
 WorkingDirectory=/path/to/domain-probe-monitoring
 Environment=REPORT_MODE=1
 Environment=REPORT_URL=https://est.cloudknow.cc.cd
