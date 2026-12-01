@@ -29,7 +29,9 @@ h1 { color: #fff; margin: 4px 0 8px; font-size: 1.857rem; font-weight: 700; lett
 .dot.amber { background: #f59e0b; } .dot.grey { background: #9ca3af; } .dot.violet { background: #8b5cf6; }
 .stat .num { font-size: 2.143rem; font-weight: 800; line-height: 1.2; display: flex; align-items: center; gap: 8px; }
 .stat .num .dot { width: 12px; height: 12px; }
-.stat .nodes-list { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; font-size: 0.857rem; color: #4b5563; }
+.stat .nodes-list { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; font-size: 0.857rem; color: #4b5563; max-height: 3.9em; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+.stat .nodes-list::-webkit-scrollbar { width: 4px; }
+.stat .nodes-list::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 2px; }
 .stat .node-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
 .stat .node-row .ip { color: #6b7280; font-variant-numeric: tabular-nums; word-break: break-all; }
 .stat .node-row.stale { opacity: .55; }
