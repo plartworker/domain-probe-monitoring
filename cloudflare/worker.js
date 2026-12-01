@@ -130,10 +130,20 @@ async function saveSettings(env, settings) {
   await dbPut(env, "settings", JSON.stringify(settings));
 }
 
-async function loadState(env) {
+async function loadState(env, options) {
   const byKey = {};
   try {
-    const rows = await env.PROBE_DB.prepare("SELECT key, value FROM kv_store").all();
+    // Probe paths never need the self-hosted default background
+    // chunks (~290KB of base64): reading them on every request
+    // slows every API call and burns D1 read quota. Only the
+    // background endpoints load them; everything else excludes the
+    // chunk rows (and the manifest) with NOT LIKE. The legacy
+    // single-row default-background key does not match the pattern
+    // and still loads when present.
+    const sql = options && options.skipBackgroundChunks
+      ? "SELECT key, value FROM kv_store WHERE key NOT LIKE 'default-bg-%'"
+      : "SELECT key, value FROM kv_store";
+    const rows = await env.PROBE_DB.prepare(sql).all();
     for (const row of (rows && rows.results) || []) byKey[row.key] = row.value;
   } catch {
     // Empty/missing table: fall through with defaults.
@@ -929,7 +939,7 @@ async function runDueRound(env, state, domains, force) {
     // append-only with id dedup, so saving the fresh list is safe.
     let applied = null;
     for (let attempt = 0; attempt < 3 && !applied; attempt++) {
-      const fresh = await loadState(env);
+      const fresh = await loadState(env, { skipBackgroundChunks: true });
       const events = applyRoundResults(fresh.probes, pairs);
       if (await casSaveProbes(env, fresh.probesRaw, fresh.probes)) {
         saved = true;
@@ -1242,7 +1252,7 @@ export default {
         if (!env.PROBE_DB) {
           return jsonResponse({ error: "PROBE_DB binding is not configured" }, 500);
         }
-        const badgeState = await loadState(env);
+        const badgeState = await loadState(env, { skipBackgroundChunks: true });
         await ensureDailyReset(env, badgeState);
         return badgeResponse(badgeState, url.searchParams);
       }
@@ -1257,7 +1267,10 @@ export default {
         return jsonResponse({ error: "PROBE_DB binding is not configured" }, 500);
       }
 
-      const state = await loadState(env);
+      // Only the background endpoints need the default-background
+      // chunks; every other /api path skips them (see loadState).
+      const needsBackground = pathname === "/api/background" || pathname === "/api/background/reset";
+      const state = await loadState(env, { skipBackgroundChunks: !needsBackground });
       // Daily reset: check counts go back to zero at midnight
       // (Asia/Shanghai). Checked lazily on every request, so the reset
       // lands within one poll interval after midnight.
@@ -1498,7 +1511,7 @@ export default {
   async scheduled(event, env, ctx) {
     try {
       if (!env.PROBE_DB) return;
-      const state = await loadState(env);
+      const state = await loadState(env, { skipBackgroundChunks: true });
       await ensureDailyReset(env, state);
       const { results, probes } = await runDueRound(env, state, null, false);
       // collectAlerts reads the freshly applied probes. Its flag
@@ -1509,7 +1522,7 @@ export default {
       if (jobs.length) await sendAlertJobs(state.alertSettings, jobs);
       if (changed) {
         for (let attempt = 0; attempt < 3; attempt++) {
-          const fresh = await loadState(env);
+          const fresh = await loadState(env, { skipBackgroundChunks: true });
           for (const p of probes) {
             const fp = fresh.probes.find((x) => x.domain === p.domain);
             if (!fp) continue;
