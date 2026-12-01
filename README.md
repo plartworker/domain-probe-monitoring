@@ -32,9 +32,9 @@ Each domain is judged in four layers, short-circuiting at the first failure, and
 3. **TLS**: a TLS handshake on the open connection, verifying the certificate (expiry and SAN match; the Node version also attaches a CERT_EXPIRING tag when 30 or fewer days remain). A failed handshake, an expired certificate, or a SAN mismatch means offline at the TLS stage. The Worker runtime exposes no peer certificate, so there the TLS stage is proven by a successful HTTPS fetch after a proven TCP connect, and no certificate-expiry tag is available.
 4. **HTTP**: a GET request must complete with status 200 or an explicit 301/302; anything else (5xx, 403/404, timeout) means offline at the HTTP stage.
 
-Latency over a stage's band (DNS 100/500ms, TCP 150/600ms, TLS 200/800ms, TTFB 400/1200ms) never marks a probe offline on its own: it degrades the status, and after 3 consecutive breaching rounds it alerts. Unknown means the probe could not be confirmed. Phase 1 multi-node reporting adds extra vantage points whose per-probe results are displayed on each card; there is no consensus yet, so alerts still follow this single node only.
+Latency over a stage's band (DNS 100/500ms, TCP 150/600ms, TLS 200/800ms, TTFB 400/1200ms) never marks a probe offline on its own: it degrades the status, and after 3 consecutive breaching rounds it alerts. Unknown means the probe could not be confirmed. Multi-node consensus (phase 2) gates outage alerts: with fresh node reports, an outage must win a majority vote over this Worker plus every reporting node ("unknown" abstains); a split vote marks the card 单节点异常， pauses the alert streaks, and fires no outage alert; a node silent for over 3 minutes stops voting and the Worker decides alone. Latency alerts stay Worker-only measurements.
 
-## Reporter node (multi-node, phase 1)
+## Reporter node (multi-node)
 
 A second machine can probe the same list from its own network and upload its results to the central page (the Cloudflare Worker deployment). The probe list stays managed on the central page; the reporter re-syncs it before every round.
 

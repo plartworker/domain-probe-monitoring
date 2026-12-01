@@ -92,6 +92,7 @@ label { font-size: 1rem; }
 .badge.degraded { background: rgba(254,243,199,.92); color: #92400e; }
 .badge.offline { background: rgba(254,226,226,.92); color: #991b1b; }
 .badge.unknown { background: rgba(229,231,235,.92); color: #374151; }
+.badge.divergent { background: rgba(254,243,199,.92); color: #92400e; outline: 1px dashed #d97706; }
 .method { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 0.857rem; background: rgba(236,253,245,.9); color: #065f46; border: 1px solid rgba(167,243,208,.9); margin: 2px 4px 2px 0; }
 .meta { font-size: 1rem; color: #4b5563; line-height: 1.7; }
 .history { display: flex; gap: 3px; margin-top: 6px; flex-wrap: wrap; }
@@ -439,7 +440,7 @@ const I18N = {
     nodes: "节点", nodesEmpty: "暂无节点上报。先签发一个令牌，再到节点机器上运行 reporter。", nodesIssue: "签发令牌",
     nodesNodeId: "节点 ID（如：法兰克福），留空自动生成", nodesTokenOnce: "令牌只显示一次，请立即复制保存。",
     nodesLastReport: "最后上报", nodesJustNow: "刚刚", nodesAgo: "{n} 分钟前", nodesStale: "失联",
-    nodesRemove: "删除", nodesConfirmRemove: "删除节点 ", nodesLine: "节点", nodesProbes: "{n} 个探针",
+    nodesRemove: "删除", nodesConfirmRemove: "删除节点 ", nodesLine: "节点", nodesProbes: "{n} 个探针", divergent: "单节点异常",
     confirmDelete: "删除 ", couldNotAdd: "无法添加：", imageTooBig: "图片超过 10MB",
     bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景",
     checkAllNow: "立即巡检", addProbe: "添加探针", pollInterval: "巡检间隔",
@@ -486,7 +487,7 @@ const I18N = {
     nodes: "Nodes", nodesEmpty: "No node reports yet. Issue a token, then run the reporter on the node machine.", nodesIssue: "Issue token",
     nodesNodeId: "Node ID (e.g. frankfurt), blank for auto", nodesTokenOnce: "The token is shown only once — copy it now.",
     nodesLastReport: "Last report", nodesJustNow: "just now", nodesAgo: "{n}m ago", nodesStale: "unreachable",
-    nodesRemove: "Remove", nodesConfirmRemove: "Remove node ", nodesLine: "Nodes", nodesProbes: "{n} probes",
+    nodesRemove: "Remove", nodesConfirmRemove: "Remove node ", nodesLine: "Nodes", nodesProbes: "{n} probes", divergent: "Single-node anomaly",
     confirmDelete: "Delete ", couldNotAdd: "Could not add: ", imageTooBig: "Image is larger than 10MB",
     bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background",
     checkAllNow: "Check all now", addProbe: "Add probe", pollInterval: "Poll interval",
@@ -1032,7 +1033,9 @@ function render() {
       '<button type="button" class="move-btn" data-act="up" title="' + esc(t("moveUp")) + '"' + (canUp ? "" : " disabled") + '>&#x2191;</button>' +
       '<button type="button" class="move-btn" data-act="down" title="' + esc(t("moveDown")) + '"' + (canDown ? "" : " disabled") + '>&#x2193;</button>' +
       '<span class="dot ' + statusDot(p.status) + '"></span><h2>' + esc(p.domain) + "</h2>" +
-      '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + '</span><span class="round-info">' + esc(roundInfo) + "</span></div>" +
+      '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + '</span>' +
+      (p.divergent ? '<span class="badge divergent">' + esc(t("divergent")) + "</span>" : "") +
+      '<span class="round-info">' + esc(roundInfo) + "</span></div>" +
       '<div class="reason">' + lines.reason + "</div>" +
       (lines.stage ? '<div class="stage-line">' + esc(lines.stage) + "</div>" : "") +
       (lines.ipLine ? '<div class="ip-line">' + lines.ipLine + "</div>" : "") +

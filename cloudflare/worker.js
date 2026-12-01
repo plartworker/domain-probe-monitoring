@@ -68,6 +68,13 @@ function newProbe(domain) {
     consecutiveFailures: 0,
     consecutiveHealthy: 0,
     consecutiveLatencyBreaches: 0,
+    // Multi-node consensus (phase 2), recomputed every round from
+    // the fresh node reports: divergent = the voters split on
+    // offline; consensusVoters/consensusOffline = the vote count
+    // behind the last verdict (0/0 in single mode).
+    divergent: false,
+    consensusVoters: 0,
+    consensusOffline: 0,
     latencyLevel: "none",
     failureStage: null,
     stageTimings: null,
@@ -356,6 +363,49 @@ async function saveEvents(env, events) {
 // without a report counts as unreachable.
 const NODE_STALE_MS = 3 * 60 * 1000;
 
+// Multi-node consensus (phase 2): an outage verdict is a majority
+// vote over the fresh voters — this Worker plus every reporting
+// node with a fresh report. "unknown" abstains: it is inconclusive
+// either way. With no fresh node vote the Worker decides alone
+// (single mode, behaviour unchanged). A split vote is divergent:
+// the round is inconclusive, the alert streaks pause, and no
+// outage alert fires. Latency verdicts stay Worker-only: latency
+// is path-dependent, so a second vantage point's timings never
+// confirm or veto a latency warning — only a split offline vote
+// pauses the latency streak too, as part of the inconclusive round.
+// Exported (named) so the harness can unit-test the vote math.
+export function computeConsensus(workerStatus, nodeStatuses) {
+  const votes = [];
+  if (workerStatus !== "unknown") votes.push(workerStatus);
+  for (const s of nodeStatuses) if (s !== "unknown") votes.push(s);
+  const total = votes.length;
+  const offline = votes.filter((s) => s === "offline").length;
+  return {
+    mode: nodeStatuses.length ? "consensus" : "single",
+    confirmedOffline: total > 0 && offline * 2 > total,
+    confirmedHealthy: total > 0 && offline === 0,
+    divergent: total > 1 && offline > 0 && offline < total,
+    voters: total,
+    offlineVotes: offline,
+  };
+}
+
+// The consensus verdict for one domain in one round, from the
+// fresh node reports only. Returns null when no fresh node voted
+// for the domain (single mode). Stale reports never vote: a silent
+// node falls back to single-node judgement instead of vetoing.
+function consensusFor(domain, workerStatus, nodeReports, now) {
+  const statuses = [];
+  for (const n of nodeReports || []) {
+    const age = now - (typeof n.receivedAt === "number" ? n.receivedAt : 0);
+    if (age > NODE_STALE_MS) continue;
+    const r = (n.results || []).find((x) => x.domain === domain);
+    if (r && typeof r.status === "string") statuses.push(r.status);
+  }
+  if (!statuses.length) return null;
+  return computeConsensus(workerStatus, statuses);
+}
+
 // Node tokens: each is a random 256-bit secret shown once at
 // issuance; only its salted SHA-256 hash is stored (row
 // "node-tokens": [{id, nodeId, salt, hash, createdAt}]). A token
@@ -489,13 +539,19 @@ function alertTime(iso) {
   return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(iso));
 }
 
-// Debounced alert decisions (dominpro.md §3). Called only from the
-// scheduled handler, after a round, for the probes checked in it:
-//  - outage: 3 consecutive offline rounds -> Critical, at most once
-//    per 10-minute cooldown per level. Levels have separate
-//    cooldowns, so a Warning -> Critical escalation notifies at once.
+// Debounced alert decisions (dominpro.md §3), gated by multi-node
+// consensus (phase 2). Called only from the scheduled handler,
+// after a round, for the probes checked in it:
+//  - outage: 3 consecutive CONFIRMED offline rounds -> Critical, at
+//    most once per 10-minute cooldown per level. "Confirmed" is
+//    the consensus verdict in applyResult: with fresh node votes,
+//    a split vote pauses the streak and no outage alert fires; with
+//    no fresh node votes the Worker decides alone, as before.
+//    Levels have separate cooldowns, so a Warning -> Critical
+//    escalation notifies at once.
 //  - latency: 5 consecutive rounds over a latency band -> Warning
-//    (Critical past the band's upper bound).
+//    (Critical past the band's upper bound). Latency stays a
+//    Worker-only measurement; only a divergent round pauses it.
 //  - recovery: 2 consecutive healthy rounds after an alert -> notice.
 // A single failed round is jitter: it flips the displayed status but
 // never alerts. Returns { jobs, changed }; jobs carry ready-made text.
@@ -524,7 +580,10 @@ function collectAlerts(state, checkedDomains) {
         p.alerted = true;
         p.alertedLevel = "critical";
         changed = true;
-        jobs.push({ level: "critical", kind: "down", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 在线 → 离线 (" + (p.failureStage || "?") + " 层: " + (p.lastResult ? p.lastResult.reason : "") + ") (" + alertTime(p.lastCheckAt) + ")" });
+        const consensusNote = (p.consensusVoters || 0) > 1
+          ? " (多节点共识 " + (p.consensusOffline || 0) + "/" + p.consensusVoters + " 离线)"
+          : "";
+        jobs.push({ level: "critical", kind: "down", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 在线 → 离线 (" + (p.failureStage || "?") + " 层: " + (p.lastResult ? p.lastResult.reason : "") + ")" + consensusNote + " (" + alertTime(p.lastCheckAt) + ")" });
       }
       continue;
     }
@@ -854,7 +913,7 @@ async function probeDomain(domain) {
   return finish();
 }
 
-function applyResult(probe, result) {
+function applyResult(probe, result, consensus) {
   const previous = probe.status;
   probe.status = result.status;
   probe.checkCount += 1;
@@ -876,23 +935,49 @@ function applyResult(probe, result) {
   if (probe.history.length > 40) probe.history = probe.history.slice(-40);
   const onlineCount = probe.history.filter((s) => s === "online" || s === "degraded").length;
   probe.availability = probe.history.length ? Math.round((onlineCount / probe.history.length) * 100) : null;
-  // Streaks for the debounced alerts (dominpro.md §3): a confirmed
-  // offline round extends the failure streak; an unknown round (DNS
-  // channels failed, cannot confirm) leaves it untouched; a healthy
-  // round resets it. Latency streaks only count on passing rounds.
-  if (result.status === "offline") {
-    probe.consecutiveFailures = (probe.consecutiveFailures || 0) + 1;
-    probe.consecutiveHealthy = 0;
-    probe.consecutiveLatencyBreaches = 0;
-  } else if (result.status === "online" || result.status === "degraded") {
-    probe.consecutiveFailures = 0;
-    probe.consecutiveHealthy = (probe.consecutiveHealthy || 0) + 1;
-    probe.consecutiveLatencyBreaches = probe.latencyLevel === "none"
-      ? 0
-      : (probe.consecutiveLatencyBreaches || 0) + 1;
+  // Streaks for the debounced alerts (dominpro.md §3), gated by
+  // multi-node consensus (phase 2): a confirmed offline round
+  // extends the failure streak; a confirmed healthy round resets
+  // it; an unknown round (DNS channels failed, cannot confirm)
+  // leaves it untouched — and so does a divergent round, where
+  // the voters split and the round is inconclusive. In single
+  // mode (no fresh node votes) the Worker's own result decides,
+  // exactly as before. Latency streaks only count on conclusive
+  // passing rounds.
+  if (consensus && consensus.mode === "consensus") {
+    probe.divergent = consensus.divergent;
+    probe.consensusVoters = consensus.voters;
+    probe.consensusOffline = consensus.offlineVotes;
+    if (consensus.confirmedOffline) {
+      probe.consecutiveFailures = (probe.consecutiveFailures || 0) + 1;
+      probe.consecutiveHealthy = 0;
+      probe.consecutiveLatencyBreaches = 0;
+    } else if (consensus.confirmedHealthy) {
+      probe.consecutiveFailures = 0;
+      probe.consecutiveHealthy = (probe.consecutiveHealthy || 0) + 1;
+      probe.consecutiveLatencyBreaches = probe.latencyLevel === "none"
+        ? 0
+        : (probe.consecutiveLatencyBreaches || 0) + 1;
+    }
+    // Divergent: all streaks paused, untouched.
   } else {
-    probe.consecutiveHealthy = 0;
-    probe.consecutiveLatencyBreaches = 0;
+    probe.divergent = false;
+    probe.consensusVoters = 0;
+    probe.consensusOffline = 0;
+    if (result.status === "offline") {
+      probe.consecutiveFailures = (probe.consecutiveFailures || 0) + 1;
+      probe.consecutiveHealthy = 0;
+      probe.consecutiveLatencyBreaches = 0;
+    } else if (result.status === "online" || result.status === "degraded") {
+      probe.consecutiveFailures = 0;
+      probe.consecutiveHealthy = (probe.consecutiveHealthy || 0) + 1;
+      probe.consecutiveLatencyBreaches = probe.latencyLevel === "none"
+        ? 0
+        : (probe.consecutiveLatencyBreaches || 0) + 1;
+    } else {
+      probe.consecutiveHealthy = 0;
+      probe.consecutiveLatencyBreaches = 0;
+    }
   }
   if (previous !== result.status) {
     return { domain: probe.domain, from: previous, to: result.status, at: result.checkedAt, stage: result.failureStage, reason: result.reason };
@@ -941,13 +1026,16 @@ async function runProbeRound(state, domains) {
 }
 
 // Apply one round's pure results to a probe list, skipping probes
-// that are paused in that list. Returns the status-transition events.
-function applyRoundResults(probes, pairs) {
+// that are paused in that list. nodeReports (fresh or stale, the
+// verdict filters by age) feed the per-probe consensus verdict.
+// Returns the status-transition events.
+function applyRoundResults(probes, pairs, nodeReports) {
   const events = [];
+  const now = Date.now();
   for (const { domain, result } of pairs) {
     const probe = probes.find((p) => p.domain === domain);
     if (!probe || probe.paused) continue;
-    const ev = applyResult(probe, result);
+    const ev = applyResult(probe, result, consensusFor(domain, result.status, nodeReports, now));
     if (ev) events.push(ev);
   }
   return events;
@@ -1131,6 +1219,11 @@ async function runDueRound(env, state, domains, force) {
   }
   try {
     const { pairs } = await runProbeRound(state, domains);
+    // Fresh node reports for this round's consensus verdicts.
+    // Best-effort: a failed read falls back to single mode rather
+    // than failing the round.
+    let nodeReports = [];
+    try { if (env.PROBE_DB) nodeReports = await readNodeReports(env); } catch { nodeReports = []; }
     // Merge the results onto a freshly loaded snapshot and save
     // with compare-and-swap: the round's snapshot predates seconds
     // of probing, and any writer that landed in between (another
@@ -1140,7 +1233,7 @@ async function runDueRound(env, state, domains, force) {
     let applied = null;
     for (let attempt = 0; attempt < 3 && !applied; attempt++) {
       const fresh = await loadState(env, { skipBackgroundChunks: true });
-      const events = applyRoundResults(fresh.probes, pairs);
+      const events = applyRoundResults(fresh.probes, pairs, nodeReports);
       if (await casSaveProbes(env, fresh.probesRaw, fresh.probes)) {
         saved = true;
         const merged = appendEvents(fresh, events);
@@ -1183,6 +1276,9 @@ function publicProbe(p) {
     resolvedIp: p.resolvedIp,
     resolutionMethods: p.resolutionMethods,
     consecutiveFailures: p.consecutiveFailures,
+    divergent: p.divergent === true,
+    consensusVoters: p.consensusVoters || 0,
+    consensusOffline: p.consensusOffline || 0,
     failureStage: p.failureStage || null,
     stageTimings: p.stageTimings || null,
     certDays: p.certDays != null ? p.certDays : null,
