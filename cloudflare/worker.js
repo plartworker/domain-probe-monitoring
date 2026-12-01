@@ -22,14 +22,19 @@ const TCP_TIMEOUT_MS = 3000;
 const HTTP_ALLOWED_STATUSES = [200, 301, 302];
 // Latency bands per stage (warning / critical upper bounds, ms).
 // A breach never marks a probe offline on its own: it degrades the
-// status and, after 3 consecutive breaching rounds, alerts.
+// status and, after LATENCY_DEBOUNCE_ROUNDS consecutive breaching
+// rounds, alerts. The bounds sit above the normal baseline of the
+// Worker's own measurement path (egress proxy + DoH), so ordinary
+// jitter does not flap alerts: DNS/TCP/TLS/HTTP timings routinely
+// run in the low hundreds of ms from this vantage point.
 const LATENCY_BANDS = {
-  dnsMs: [100, 500],
-  tcpMs: [150, 600],
-  tlsMs: [200, 800],
-  ttfbMs: [400, 1200],
+  dnsMs: [200, 800],
+  tcpMs: [300, 900],
+  tlsMs: [400, 1200],
+  ttfbMs: [1500, 4000],
 };
 const ALERT_DEBOUNCE_ROUNDS = 3;
+const LATENCY_DEBOUNCE_ROUNDS = 5;
 const RECOVERY_ROUNDS = 2;
 const ALERT_COOLDOWN_MS = 10 * 60 * 1000;
 
@@ -354,7 +359,7 @@ function alertTime(iso) {
 //  - outage: 3 consecutive offline rounds -> Critical, at most once
 //    per 10-minute cooldown per level. Levels have separate
 //    cooldowns, so a Warning -> Critical escalation notifies at once.
-//  - latency: 3 consecutive rounds over a latency band -> Warning
+//  - latency: 5 consecutive rounds over a latency band -> Warning
 //    (Critical past the band's upper bound).
 //  - recovery: 2 consecutive healthy rounds after an alert -> notice.
 // A single failed round is jitter: it flips the displayed status but
@@ -388,7 +393,7 @@ function collectAlerts(state, checkedDomains) {
       }
       continue;
     }
-    if (healthy && p.latencyLevel !== "none" && (p.consecutiveLatencyBreaches || 0) >= ALERT_DEBOUNCE_ROUNDS) {
+    if (healthy && p.latencyLevel !== "none" && (p.consecutiveLatencyBreaches || 0) >= LATENCY_DEBOUNCE_ROUNDS) {
       const level = p.latencyLevel;
       if (now - (cooldowns[level] || 0) >= ALERT_COOLDOWN_MS) {
         cooldowns[level] = now;

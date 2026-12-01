@@ -31,11 +31,14 @@ const TCP_TIMEOUT_MS = 3000;
 const TLS_TIMEOUT_MS = 5000;
 const HTTP_ALLOWED_STATUSES = [200, 301, 302];
 // Latency bands per stage (warning / critical upper bounds, ms).
+// Kept identical to the Worker version: the bounds sit above the
+// normal baseline of the measurement path, so ordinary jitter only
+// degrades the displayed status instead of flapping it.
 const LATENCY_BANDS = {
-  dnsMs: [100, 500],
-  tcpMs: [150, 600],
-  tlsMs: [200, 800],
-  ttfbMs: [400, 1200],
+  dnsMs: [200, 800],
+  tcpMs: [300, 900],
+  tlsMs: [400, 1200],
+  ttfbMs: [1500, 4000],
 };
 
 function stageLatencyLevel(timings) {
