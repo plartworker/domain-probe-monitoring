@@ -75,6 +75,8 @@ label { font-size: 1rem; }
 .card.drop-before { box-shadow: 0 -3px 0 #3b82f6; }
 .card.drop-after { box-shadow: 0 3px 0 #3b82f6; }
 .drag-handle { cursor: grab; color: #94a3b8; font-size: 16px; line-height: 1; user-select: none; }
+.move-btn { padding: 4px 9px; line-height: 1.2; flex: none; }
+.move-btn:disabled { opacity: .35; cursor: default; }
 .card-head .dot { width: 11px; height: 11px; }
 .card h2 { margin: 0; font-size: 1.357rem; word-break: break-all; }
 .round-info { font-size: 0.929rem; color: #6b7280; margin-left: auto; white-space: nowrap; }
@@ -355,6 +357,7 @@ const I18N = {
     restoreBg: "恢复默认背景", close: "关闭",
     hint: "四层判定：DNS 查 A/AAAA/CNAME，TCP 连 443（或 80），TLS 握手验证书，HTTP 状态码只认 200/301/302；失败立即短路。连续 3 次失败才发提醒。",
     dragToReorder: "拖动卡片可排序（同状态组内）",
+    moveUp: "上移", moveDown: "下移",
     events: "事件", noEvents: "暂无状态变化。", footer: "页面打开时轮询。探针列表存储在服务端。",
     statusOnline: "在线", statusDegraded: "降级", statusOffline: "离线", statusUnknown: "未知",
     paused: "已暂停", availability: "可用率", recentLatency: "最近延迟", average: "平均延迟",
@@ -394,6 +397,7 @@ const I18N = {
     restoreBg: "Restore default background", close: "Close",
     hint: "Layered judgement: DNS checks A/AAAA/CNAME, TCP connects to 443 (or 80), TLS verifies the certificate, HTTP accepts only 200/301/302; a failure short-circuits the later stages. Alerts fire after 3 consecutive failures.",
     dragToReorder: "Drag cards to reorder (within the same status group)",
+    moveUp: "Move up", moveDown: "Move down",
     events: "Events", noEvents: "No status changes yet.", footer: "Polling runs while this page is open. The probe list is stored server-side.",
     statusOnline: "Online", statusDegraded: "Degraded", statusOffline: "Offline", statusUnknown: "Unknown",
     paused: "paused", availability: "Availability", recentLatency: "Recent latency", average: "Average",
@@ -706,17 +710,22 @@ function render() {
   const displayProbes = probes.map((p, i) => ({ p, i }))
     .sort((a, b) => (statusRank(a.p.status) - statusRank(b.p.status)) || (a.i - b.i))
     .map((x) => x.p);
-  displayProbes.forEach((p) => {
+  displayProbes.forEach((p, di) => {
     const card = document.createElement("article");
     card.className = "glass card";
     card.draggable = true;
     card.dataset.domain = p.domain;
+    const canUp = di > 0 && statusRank(displayProbes[di - 1].status) === statusRank(p.status);
+    const canDown = di < displayProbes.length - 1 && statusRank(displayProbes[di + 1].status) === statusRank(p.status);
     const lines = cardLines(p);
     const hist = (p.history || []).map((s) => '<span class="' + esc(s) + '" title="' + esc(s) + '"></span>').join("");
     const channels = p.lastResult ? JSON.stringify(p.lastResult.channels, null, 2) : "No probe yet.";
     const roundInfo = p.lastCheckAt ? fmtTime(p.lastCheckAt) + " · " + t("thisRound") + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") : "—";
     card.innerHTML =
-      '<div class="card-head"><span class="drag-handle" title="' + esc(t("dragToReorder")) + '">&#x283F;</span><span class="dot ' + statusDot(p.status) + '"></span><h2>' + esc(p.domain) + "</h2>" +
+      '<div class="card-head"><span class="drag-handle" title="' + esc(t("dragToReorder")) + '">&#x283F;</span>' +
+      '<button type="button" class="move-btn" data-act="up" title="' + esc(t("moveUp")) + '"' + (canUp ? "" : " disabled") + '>&#x2191;</button>' +
+      '<button type="button" class="move-btn" data-act="down" title="' + esc(t("moveDown")) + '"' + (canDown ? "" : " disabled") + '>&#x2193;</button>' +
+      '<span class="dot ' + statusDot(p.status) + '"></span><h2>' + esc(p.domain) + "</h2>" +
       '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + '</span><span class="round-info">' + esc(roundInfo) + "</span></div>" +
       '<div class="reason">' + lines.reason + "</div>" +
       (lines.stage ? '<div class="stage-line">' + esc(lines.stage) + "</div>" : "") +
@@ -736,6 +745,10 @@ function render() {
     const checkBtn = card.querySelector('[data-act="check"]');
     const pauseBtn = card.querySelector('[data-act="pause"]');
     const deleteBtn = card.querySelector('[data-act="delete"]');
+    const upBtn = card.querySelector('[data-act="up"]');
+    const downBtn = card.querySelector('[data-act="down"]');
+    upBtn.addEventListener("click", guardButton(upBtn, () => moveProbe(p.domain, -1)));
+    downBtn.addEventListener("click", guardButton(downBtn, () => moveProbe(p.domain, 1)));
     checkBtn.addEventListener("click", guardButton(checkBtn, () => checkOne(p.domain)));
     card.querySelector('[data-act="details"]').addEventListener("click", () => { const d = card.querySelector(".channel-details"); d.hidden = !d.hidden; });
     pauseBtn.addEventListener("click", guardButton(pauseBtn, () => togglePause(p.domain, !p.paused)));
@@ -794,6 +807,31 @@ function setupCardDrag() {
     dragDomain = null; dropTarget = null; clearDropIndicators();
     document.querySelectorAll(".dragging").forEach((c) => c.classList.remove("dragging"));
   });
+}
+
+// Button reordering: the tap/click alternative to dragging, which
+// does not work on touch screens (HTML5 drag-and-drop has no touch
+// support). Same rule as dragging — only within the probe's own
+// status group — and the same server-side order endpoint, so the
+// new order survives refresh. Swapping the two probes in the stored
+// order swaps their display positions inside the group, because the
+// display sort is stable within each group.
+async function moveProbe(domain, dir) {
+  const p = probes.find((x) => x.domain === domain);
+  if (!p) return;
+  const display = probes.map((x, i) => ({ p: x, i }))
+    .sort((a, b) => (statusRank(a.p.status) - statusRank(b.p.status)) || (a.i - b.i))
+    .map((x) => x.p);
+  const idx = display.findIndex((x) => x.domain === domain);
+  const ni = idx + dir;
+  if (idx === -1 || ni < 0 || ni >= display.length) return;
+  if (statusRank(display[ni].status) !== statusRank(p.status)) return;
+  const stored = probes.map((x) => x.domain);
+  const a = stored.indexOf(domain), b = stored.indexOf(display[ni].domain);
+  if (a === -1 || b === -1) return;
+  const tmp = stored[a]; stored[a] = stored[b]; stored[b] = tmp;
+  try { await api("/api/probes/order", { method: "POST", body: JSON.stringify({ order: stored }) }); } catch (err) { /* refresh() below restores the stored order */ }
+  await refresh();
 }
 
 const shownEventIds = new Set();
