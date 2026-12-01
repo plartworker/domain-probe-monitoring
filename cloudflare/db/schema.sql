@@ -1,0 +1,75 @@
+-- ============================================================================
+-- Domain Probe Monitoring — D1 schema
+-- 域名探针监控 — D1 数据库结构
+--
+-- Database: Cloudflare D1 `domain-probe-monitoring` (SQLite dialect).
+-- 数据库：Cloudflare D1 `domain-probe-monitoring`（SQLite 方言）。
+--
+-- How to apply / 如何执行：
+--   wrangler d1 execute domain-probe-monitoring --remote --file cloudflare/db/schema.sql
+--   (or --local for a local dev database / 本地开发库用 --local)
+--
+-- The Worker reads/writes state through the PROBE_DB binding; the
+-- table below is the only table the Worker needs. The statement is
+-- idempotent: it is safe to run against the live database, which
+-- already has this table.
+-- Worker 通过 PROBE_DB 绑定读写状态；下表是 Worker 唯一需要的表。
+-- 本脚本可重复执行，对已有该表的线上库执行也是安全的。
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS kv_store (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- ----------------------------------------------------------------------------
+-- Key layout / 键清单 — one row per state key, value is JSON unless noted.
+-- 一个状态键一行，value 除注明外均为 JSON。
+-- ----------------------------------------------------------------------------
+-- probes                      Probe list. Array of probe objects; a bare
+--                             {"domain": "..."} object is valid — the Worker
+--                             fills in defaults on load. 探针列表，裸域名对象合法。
+-- background                  Background state {imageUrl, sourceUrl,
+--                             brightness, isCustom}. 背景状态。
+-- count-date                  "YYYY-MM-DD" (Asia/Shanghai) of the current
+--                             daily check-count bucket. 当日计数桶日期。
+-- events                      Last 50 status transitions. 最近 50 条状态变化。
+-- alert-settings              {type: "off"|"telegram"|"webhook", ...} with
+--                             credentials; never returned by the API.
+--                             提醒设置（含凭据，接口永不返回）。
+-- admin-password              {salt, hash} — salted SHA-256 of the management
+--                             password. 管理密码的盐 + 哈希。
+-- admin-password-salt/hash    Legacy split rows; read as fallback only.
+--                             旧版分开存储的行，仅作回退读取。
+-- settings                    {pollIntervalMs} — 10000..300000. 巡检间隔。
+-- last-full-round-at          Epoch-ms of the last full round start (the
+--                             due-gate for scheduled rounds). 上轮开始时间戳。
+-- round-claim                 Epoch-ms string; compare-and-swap marker so
+--                             only one round runs at a time. 防并发的轮次声明。
+-- default-bg-0..N             Base64 chunks of the self-hosted default
+--                             background image. 默认背景图的 base64 分块。
+-- default-bg-count            Chunk count manifest, written last by the
+--                             seeder; the image is used only when the count
+--                             matches. 分块数清单（最后写入），数量一致才用。
+-- default-background          Legacy single-row default background; read
+--                             as fallback only. 旧版单行默认背景，仅回退。
+-- auth-fail:<ip>              {count, firstAt, lockedUntil} — failed
+--                             password guesses per client IP (rate limiting).
+--                             每 IP 的密码猜错计数（限流用）。
+-- daily:<domain>:<YYYY-MM-DD> Daily aggregate {checks, up, sumMs, samples,
+--                             stages: {dnsMs,tcpMs,tlsMs,ttfbMs: {sum,n}}}.
+--                             每日聚合行。Kept 35 days, pruned daily. 保留 35 天。
+-- stats-pruned-date           "YYYY-MM-DD" of the last daily-stats prune.
+--                             上次清理日统计的日期。
+-- node-tokens                 Array of {id, nodeId, salt, hash, createdAt} —
+--                             salted SHA-256 hashes of node tokens; plaintext
+--                             tokens are never stored. 节点令牌哈希列表。
+-- node-report:<nodeId>         Latest report per node {nodeId, ip,
+--                             reportedAt, receivedAt, results: [...]}.
+--                             每节点最新上报（含服务端接收时间戳与上报 IP）。
+-- authority-config            {version, authorities: {domain: {type, nodeId}},
+--                             staleMs, onStale} — per-domain judging authority.
+--                             每域名的裁决方映射。
+-- node-stale-alerts           {nodeId: epochMs} — silence episodes already
+--                             alerted on. 已发过失联提醒的静默记录。
+-- ----------------------------------------------------------------------------
