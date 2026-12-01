@@ -136,6 +136,12 @@ function newProbe(domain) {
     // Per-domain latency-band overrides (parseLatencyBands shape);
     // null means the global LATENCY_BANDS apply to this probe.
     latencyBands: null,
+    // Maintenance window: alerts are silenced while Date.now() is
+    // before this epoch-ms timestamp; probing, history and streaks
+    // keep running, so a still-down domain alerts as soon as the
+    // window ends. Null = no window. Runtime state, not config: it
+    // is excluded from config export/import.
+    maintenanceUntil: null,
     history: [], // last 40 statuses, oldest first
     lastResult: null,
   };
@@ -164,6 +170,7 @@ function normalizeProbes(raw) {
     // overrides fall back to the global bounds.
     const bands = parseLatencyBands(probe.latencyBands);
     probe.latencyBands = bands && Object.keys(bands).length ? bands : null;
+    probe.maintenanceUntil = typeof probe.maintenanceUntil === "number" && Number.isFinite(probe.maintenanceUntil) ? probe.maintenanceUntil : null;
     return probe;
   });
   return probes.slice(0, MAX_PROBES);
@@ -675,6 +682,12 @@ function alertTime(iso) {
 //  - recovery: 2 consecutive healthy rounds after an alert -> notice.
 // A single failed round is jitter: it flips the displayed status but
 // never alerts. Returns { jobs, changed }; jobs carry ready-made text.
+// A probe is in a maintenance window while the stored end time is
+// in the future. Expired windows are inert without any cleanup.
+function inMaintenance(p, now) {
+  return typeof p.maintenanceUntil === "number" && Number.isFinite(p.maintenanceUntil) && p.maintenanceUntil > now;
+}
+
 function collectAlerts(state, checkedDomains) {
   const now = Date.now();
   const jobs = [];
@@ -684,6 +697,12 @@ function collectAlerts(state, checkedDomains) {
     if (!p || p.paused) continue;
     if (!p.alertCooldowns || typeof p.alertCooldowns !== "object") { p.alertCooldowns = { warning: 0, critical: 0 }; changed = true; }
     const cooldowns = p.alertCooldowns;
+    // Maintenance window: while it runs, no alert is SENT for this
+    // probe — outage, latency or recovery. Streaks and cooldowns
+    // are untouched, so a domain still down when the window ends
+    // alerts on the next pass, and a recovery inside the window
+    // still clears the alerted flag (silently) below.
+    const maint = inMaintenance(p, now);
     const healthy = p.status === "online" || p.status === "degraded";
     // An authority-judged verdict names its source in the alert text
     // (plan §3.2 step 3), replacing the consensus note.
@@ -696,11 +715,11 @@ function collectAlerts(state, checkedDomains) {
       p.alerted = false;
       p.alertedLevel = null;
       changed = true;
-      jobs.push({ level: "recovery", kind: "recovery", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 已恢复 (" + alertTime(p.lastCheckAt) + ")" });
+      if (!maint) jobs.push({ level: "recovery", kind: "recovery", domain: p.domain, text: "[域名探针提醒] " + p.domain + ": 已恢复 (" + alertTime(p.lastCheckAt) + ")" });
       continue;
     }
     if (p.status === "offline" && (p.consecutiveFailures || 0) >= ALERT_DEBOUNCE_ROUNDS) {
-      if (now - (cooldowns.critical || 0) >= ALERT_COOLDOWN_MS) {
+      if (!maint && now - (cooldowns.critical || 0) >= ALERT_COOLDOWN_MS) {
         cooldowns.critical = now;
         p.alerted = true;
         p.alertedLevel = "critical";
@@ -714,7 +733,7 @@ function collectAlerts(state, checkedDomains) {
     }
     if (healthy && p.latencyLevel !== "none" && (p.consecutiveLatencyBreaches || 0) >= LATENCY_DEBOUNCE_ROUNDS) {
       const level = p.latencyLevel;
-      if (now - (cooldowns[level] || 0) >= ALERT_COOLDOWN_MS) {
+      if (!maint && now - (cooldowns[level] || 0) >= ALERT_COOLDOWN_MS) {
         cooldowns[level] = now;
         p.alerted = true;
         p.alertedLevel = level;
@@ -1566,6 +1585,7 @@ function publicProbe(p) {
     authorityStaleMs: p.authorityStaleMs != null ? p.authorityStaleMs : null,
     workerEvidence: p.workerEvidence || null,
     latencyBands: p.latencyBands || null,
+    maintenanceUntil: typeof p.maintenanceUntil === "number" ? p.maintenanceUntil : null,
     failureStage: p.failureStage || null,
     stageTimings: p.stageTimings || null,
     certDays: p.certDays != null ? p.certDays : null,
@@ -1733,7 +1753,7 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 '.card h2 { margin: 0; font-size: 1.357rem; word-break: break-all; }\n' +
 '.badge { display: inline-block; border-radius: 999px; padding: 4px 10px; font-size: 0.929rem; font-weight: 700; }\n' +
 '.badge.online { background: rgba(220,252,231,.92); color: #166534; } .badge.degraded { background: rgba(254,243,199,.92); color: #92400e; }\n' +
-'.badge.offline { background: rgba(254,226,226,.92); color: #991b1b; } .badge.unknown { background: rgba(229,231,235,.92); color: #374151; }\n' +
+'.badge.offline { background: rgba(254,226,226,.92); color: #991b1b; } .badge.unknown { background: rgba(229,231,235,.92); color: #374151; } .badge.maint { background: rgba(229,231,235,.92); color: #374151; }\n' +
 '.reason { font-size: 1rem; color: #374151; line-height: 1.6; margin-bottom: 6px; }\n' +
 '.ip-line { font-size: 0.929rem; color: #4b5563; margin-bottom: 6px; word-break: break-all; }\n' +
 '.stage-line { font-size: 0.929rem; color: #4b5563; margin-bottom: 6px; word-break: break-all; }\n' +
@@ -1750,8 +1770,8 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 '<div class="glass stat offline"><div class="label" id="offlineLabel">离线服务器</div><div class="num"><span class="dot red"></span><span id="statOffline">0</span></div></div></section>\n' +
 '<div class="glass statusbar"><span id="statusText"></span></div>\n<section id="grid"></section>\n' +
 '<footer><span id="footerText"></span> <a href="/" id="adminLink">管理后台</a></footer>\n</main>\n<script>\n' +
-'var I18N = { zh: { title: "域名探针状态", total: "服务器总数", online: "在线服务器", offline: "离线服务器", updated: "更新于", onlineS: "在线", degradedS: "降级", offlineS: "离线", unknownS: "未知", availability: "可用率", latency: "延迟", checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", methods: "解析方式", record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址", noData: "暂无数据", notFound: "没有找到这个域名。", footer: "只读状态页，30 秒自动刷新。", refresh: "刷新", stageFailed: "失败于 {stage} 层", certLeft: "证书剩 {n} 天", certExpiring: "证书即将过期", stagesPassed: "四层全部通过" },\n' +
-'en: { title: "Domain Probe Status", total: "Total servers", online: "Online servers", offline: "Offline servers", updated: "Updated", onlineS: "Online", degradedS: "Degraded", offlineS: "Offline", unknownS: "Unknown", availability: "Availability", latency: "Latency", checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", methods: "Resolution methods", record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)", noData: "No data yet", notFound: "Domain not found.", footer: "Read-only status page, auto-refreshes every 30 seconds.", refresh: "Refresh", stageFailed: "Failed at the {stage} stage", certLeft: "Certificate expires in {n} days", certExpiring: "Certificate expiring soon", stagesPassed: "All stages passed" } };\n' +
+'var I18N = { zh: { title: "域名探针状态", total: "服务器总数", online: "在线服务器", offline: "离线服务器", updated: "更新于", onlineS: "在线", degradedS: "降级", offlineS: "离线", unknownS: "未知", availability: "可用率", latency: "延迟", checks: "检测次数", lastCheck: "上次检测", resolvedIp: "解析 IP", methods: "解析方式", record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址", noData: "暂无数据", notFound: "没有找到这个域名。", footer: "只读状态页，30 秒自动刷新。", refresh: "刷新", stageFailed: "失败于 {stage} 层", certLeft: "证书剩 {n} 天", certExpiring: "证书即将过期", stagesPassed: "四层全部通过", maint: "维护中" },\n' +
+'en: { title: "Domain Probe Status", total: "Total servers", online: "Online servers", offline: "Offline servers", updated: "Updated", onlineS: "Online", degradedS: "Degraded", offlineS: "Offline", unknownS: "Unknown", availability: "Availability", latency: "Latency", checks: "Checks", lastCheck: "Last check", resolvedIp: "Resolved IP", methods: "Resolution methods", record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)", noData: "No data yet", notFound: "Domain not found.", footer: "Read-only status page, auto-refreshes every 30 seconds.", refresh: "Refresh", stageFailed: "Failed at the {stage} stage", certLeft: "Certificate expires in {n} days", certExpiring: "Certificate expiring soon", stagesPassed: "All stages passed", maint: "Maintenance" } };\n' +
 'var params = new URLSearchParams(location.search);\nvar lang = params.get("lang") === "en" ? "en" : (params.get("lang") === "zh" ? "zh" : "zh");\n' +
 'try { var saved = localStorage.getItem("probe-lang"); if (!params.get("lang") && (saved === "zh" || saved === "en")) lang = saved; } catch (e) {}\n' +
 'var domainFilter = params.get("domain") || "";\nfunction t(k) { return (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k; }\n' +
@@ -1781,7 +1801,7 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 '    var ip = p.resolvedIp ? \'<div class="ip-line">\' + esc(t("resolvedIp")) + ": " + esc(p.resolvedIp) + "</div>" : "";\n' +
 '    var sl = stageLine(p); var stageDiv = sl ? \'<div class="stage-line">\' + esc(sl) + "</div>" : "";\n' +
 '    var meth = methods.length ? \'<div><span class="method">\' + methods.map(function (m) { return esc(m) + " " + esc(t("record")); }).join(\'</span><span class="method">\') + "</span></div>" : "";\n' +
-'    card.innerHTML = \'<div class="card-head"><span class="dot \' + dot(p.status) + \'"></span><h2>\' + esc(p.domain) + "</h2>" + \'<span class="badge \' + esc(p.status) + \'">\' + esc(label(p.status)) + "</span></div>" + \'<div class="reason">\' + esc(reasonText(p)) + "</div>" + stageDiv + ip + meth + \'<div class="history">\' + hist + "</div>" + \'<div class="meta-line">\' + esc(t("availability")) + " " + (p.availability == null ? "—" : p.availability + "%") + " &middot; " + esc(t("latency")) + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") + " &middot; " + esc(t("checks")) + " " + p.checkCount + " &middot; " + esc(t("lastCheck")) + " " + fmtTime(p.lastCheckAt) + "</div>";\n' +
+'    card.innerHTML = \'<div class="card-head"><span class="dot \' + dot(p.status) + \'"></span><h2>\' + esc(p.domain) + "</h2>" + \'<span class="badge \' + esc(p.status) + \'">\' + esc(label(p.status)) + "</span>" + (typeof p.maintenanceUntil === "number" && p.maintenanceUntil > Date.now() ? \'<span class="badge maint">\' + esc(t("maint")) + "</span>" : "") + "</div>" + \'<div class="reason">\' + esc(reasonText(p)) + "</div>" + stageDiv + ip + meth + \'<div class="history">\' + hist + "</div>" + \'<div class="meta-line">\' + esc(t("availability")) + " " + (p.availability == null ? "—" : p.availability + "%") + " &middot; " + esc(t("latency")) + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") + " &middot; " + esc(t("checks")) + " " + p.checkCount + " &middot; " + esc(t("lastCheck")) + " " + fmtTime(p.lastCheckAt) + "</div>";\n' +
 '    grid.appendChild(card);\n' +
 '  });\n' +
 '}\n' +
@@ -2276,6 +2296,28 @@ export default {
           const parsed = parseLatencyBands(body.latencyBands);
           if (parsed === undefined) return jsonResponse({ error: "Invalid latency bands: each stage needs [warning, critical] with 0 < warning < critical" }, 400);
           p.latencyBands = parsed && Object.keys(parsed).length ? parsed : null;
+          await saveProbes(env, state.probes);
+        }
+        return jsonResponse({ probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/probes/maintenance" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        const d = normalizeDomain(body.domain);
+        const p = state.probes.find((x) => x.domain === d);
+        if (!p) return jsonResponse({ error: "Unknown domain" }, 404);
+        // minutes: 1..1440 sets a window starting now; 0 or null
+        // clears it. Anything else is a 400. A body without the
+        // minutes key leaves the probe untouched, so stray requests
+        // cannot wipe a running window.
+        if (body.minutes !== undefined) {
+          if (body.minutes === null || body.minutes === 0) {
+            p.maintenanceUntil = null;
+          } else if (typeof body.minutes !== "number" || !Number.isFinite(body.minutes) || body.minutes < 1 || body.minutes > 1440) {
+            return jsonResponse({ error: "Invalid maintenance window: minutes must be 1..1440, or 0/null to clear" }, 400);
+          } else {
+            p.maintenanceUntil = Date.now() + Math.round(body.minutes * 60000);
+          }
           await saveProbes(env, state.probes);
         }
         return jsonResponse({ probes: publicProbes(state) });

@@ -59,24 +59,24 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay, .stats-overlay, .nodes-overlay, .bands-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
-.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open, .stats-overlay.open, .nodes-overlay.open, .bands-overlay.open { display: block; }
-.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel, .stats-panel, .nodes-panel, .bands-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay, .stats-overlay, .nodes-overlay, .bands-overlay, .maint-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open, .stats-overlay.open, .nodes-overlay.open, .bands-overlay.open, .maint-overlay.open { display: block; }
+.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel, .stats-panel, .nodes-panel, .bands-panel, .maint-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
 /* The password panel must sit above every other panel: a mutation
 // fired from an open panel (e.g. saving thresholds) opens it, and
 // with equal z-indexes the earlier-in-DOM password panel would end
 // up hidden behind the panel that triggered it. */
 .pwd-overlay { z-index: 10000; }
 .pwd-panel { z-index: 10001; }
-.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3, .stats-panel h3, .nodes-panel h3, .bands-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3, .stats-panel h3, .nodes-panel h3, .bands-panel h3, .maint-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
 .backup-panel h3 { font-size: 1.375rem; font-weight: 800; }
-.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open, .stats-panel.open, .nodes-panel.open, .bands-panel.open { display: block; }
+.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open, .stats-panel.open, .nodes-panel.open, .bands-panel.open, .maint-panel.open { display: block; }
 .bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row, .backup-panel .row, .stats-panel .row, .nodes-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .pwd-panel .row input, .share-panel .row input, .alert-panel input, .backup-panel .row input { width: 100%; }
 .pwd-panel .row .btn-row, .share-panel .row .btn-row, .backup-panel .row .btn-row { display: flex; gap: 8px; }
-.pwd-head, .share-head, .alert-head, .channel-head, .backup-head, .stats-head, .nodes-head, .bands-head { display: flex; align-items: center; justify-content: space-between; }
+.pwd-head, .share-head, .alert-head, .channel-head, .backup-head, .stats-head, .nodes-head, .bands-head, .maint-head { display: flex; align-items: center; justify-content: space-between; }
 .pwd-head h3, .share-head h3, .alert-head h3, .backup-head h3 { margin: 0; }
-.pwd-close, .share-close, .alert-close, .channel-close, .backup-close, .stats-close, .nodes-close, .bands-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
+.pwd-close, .share-close, .alert-close, .channel-close, .backup-close, .stats-close, .nodes-close, .bands-close, .maint-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
 #shareBadgePreview { align-self: flex-start; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
 .hint { font-size: 0.929rem; color: #6b7280; word-break: break-all; }
@@ -107,6 +107,7 @@ label { font-size: 1rem; }
 .badge.unknown { background: rgba(229,231,235,.92); color: #374151; }
 .badge.divergent { background: rgba(254,243,199,.92); color: #92400e; outline: 1px dashed #d97706; }
 .badge.bands { background: rgba(239,246,255,.92); color: #1d4ed8; outline: 1px solid #bfdbfe; }
+.badge.maintenance { background: rgba(229,231,235,.92); color: #374151; outline: 1px solid #d1d5db; }
 .method { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 0.857rem; background: rgba(236,253,245,.9); color: #065f46; border: 1px solid rgba(167,243,208,.9); margin: 2px 4px 2px 0; }
 .meta { font-size: 1rem; color: #4b5563; line-height: 1.7; }
 .history { display: flex; gap: 3px; margin-top: 6px; flex-wrap: wrap; }
@@ -138,6 +139,8 @@ label { font-size: 1rem; }
 .bands-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
 .bands-stage { width: 52px; font-weight: 700; }
 .bands-row label { color: #4b5563; font-size: 0.929rem; }
+.maint-head h3 { margin: 0; }
+.maint-durations { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .bands-row input { width: 84px; }
 .nodes-head h3 { margin: 0; }
 .node-line { color: #6b7280; font-size: 0.929rem; margin-top: 4px; word-break: break-all; }
@@ -398,6 +401,13 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
   <div class="bands-row"><span class="bands-stage">TTFB</span><label><span id="bandsWarnLabel-ttfbMs">警告</span> <input type="text" id="bandsWarn-ttfbMs" inputmode="decimal" autocomplete="off"> ms</label><label><span id="bandsCritLabel-ttfbMs">严重</span> <input type="text" id="bandsCrit-ttfbMs" inputmode="decimal" autocomplete="off"> ms</label></div>
   <div class="row"><button type="button" class="primary" id="bandsSaveBtn">保存</button><button type="button" id="bandsClearBtn">恢复全局默认</button><button type="button" id="bandsPanelCloseBtn">关闭</button><span class="hint" id="bandsStatusHint"></span></div>
 </div>
+<div class="maint-overlay" id="maintOverlay"></div>
+<div class="maint-panel" id="maintPanel" role="dialog" aria-label="维护窗口">
+  <div class="maint-head"><h3 id="maintPanelTitle">维护窗口</h3><button class="maint-close" id="maintCloseBtn" type="button" aria-label="关闭">×</button></div>
+  <div class="hint" id="maintStateHint"></div>
+  <div class="maint-durations" id="maintDurations"></div>
+  <div class="row"><button type="button" class="danger" id="maintClearBtn">结束维护</button><button type="button" id="maintPanelCloseBtn">关闭</button><span class="hint" id="maintStatusHint"></span></div>
+</div>
 <div class="nodes-overlay" id="nodesOverlay"></div>
 <div class="nodes-panel" id="nodesPanel" role="dialog" aria-label="节点">
   <div class="nodes-head"><h3 id="nodesPanelTitle">节点</h3><button class="nodes-close" id="nodesCloseBtn" type="button" aria-label="关闭">×</button></div>
@@ -486,6 +496,9 @@ const I18N = {
     bandsTitle: "延迟阈值", bandsNote: "只填想改的分段，留空的分段用全局默认。警告/严重是毫秒：超过警告降级、超过严重记严重。保存后下一轮巡检生效。",
     bandsWarn: "警告", bandsCrit: "严重", bandsSave: "保存", bandsClear: "恢复全局默认", bandsSaved: "已保存",
     bandsInvalid: "阈值无效：每段要么都留空，要么警告和严重都填数字，且 0 < 警告 < 严重。", bandsCustom: "自定义阈值",
+    maintTitle: "维护窗口", maintBtn: "维护", maintBadge: "维护中",
+    maintActive: "维护中，直到 {time}（还剩约 {n} 分钟），期间不发送提醒；巡检、历史和计数正常进行。", maintNone: "当前没有维护窗口。选一个时长开始，期间巡检、历史和计数正常进行，只是不发送提醒。",
+    maintClear: "结束维护", maintSetDone: "维护窗口已设置。", maintCleared: "维护窗口已结束。",
     confirmDelete: "删除 ", couldNotAdd: "无法添加：", imageTooBig: "图片超过 10MB",
     bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景",
     checkAllNow: "立即巡检", addProbe: "添加探针", pollInterval: "巡检间隔",
@@ -538,6 +551,9 @@ const I18N = {
     bandsTitle: "Latency thresholds", bandsNote: "Fill in only the stages to override; blank stages keep the global bounds. Warning/critical are milliseconds: over warning degrades, over critical counts as critical. Applies from the next round.",
     bandsWarn: "Warning", bandsCrit: "Critical", bandsSave: "Save", bandsClear: "Use global defaults", bandsSaved: "Saved",
     bandsInvalid: "Invalid thresholds: each stage must be blank or have numbers with 0 < warning < critical.", bandsCustom: "Custom thresholds",
+    maintTitle: "Maintenance window", maintBtn: "Maintenance", maintBadge: "In maintenance",
+    maintActive: "In maintenance until {time} (~{n} min left); no alerts will be sent. Probing, history and counts keep running.", maintNone: "No active maintenance window. Pick a duration to start one; probing, history and counts keep running, only alerts are silenced.",
+    maintClear: "End maintenance", maintSetDone: "Maintenance window set.", maintCleared: "Maintenance window ended.",
     confirmDelete: "Delete ", couldNotAdd: "Could not add: ", imageTooBig: "Image is larger than 10MB",
     bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background",
     checkAllNow: "Check all now", addProbe: "Add probe", pollInterval: "Poll interval",
@@ -970,6 +986,64 @@ $("bandsClearBtn").addEventListener("click", guardButton($("bandsClearBtn"), asy
     $("bandsStatusHint").textContent = t("bandsSaved");
   } catch (err) { hint.textContent = err.message; }
 }));
+// Maintenance windows: per-domain alert silence for a chosen
+// duration starting now. Probing, history, streaks and counts keep
+// running; the server just sends nothing while the window runs, so
+// a domain still down when it ends alerts on the next pass.
+const MAINT_DURATIONS = [
+  [30, "30 分钟", "30 min"],
+  [60, "1 小时", "1 hour"],
+  [120, "2 小时", "2 hours"],
+  [360, "6 小时", "6 hours"],
+  [1440, "24 小时", "24 hours"],
+];
+let maintPanelDomain = null;
+function inMaintenance(p) {
+  return !!p && typeof p.maintenanceUntil === "number" && p.maintenanceUntil > Date.now();
+}
+function maintStateText(p) {
+  if (!inMaintenance(p)) return t("maintNone");
+  const left = Math.max(1, Math.ceil((p.maintenanceUntil - Date.now()) / 60000));
+  const time = new Date(p.maintenanceUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return t("maintActive").replace("{time}", time).replace("{n}", String(left));
+}
+function renderMaintDurations() {
+  const box = $("maintDurations");
+  box.innerHTML = "";
+  for (const [mins, zh, en] of MAINT_DURATIONS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = lang === "zh" ? zh : en;
+    b.addEventListener("click", guardButton(b, () => setMaintenance(mins)));
+    box.appendChild(b);
+  }
+}
+function openMaintPanel(domain) {
+  maintPanelDomain = domain;
+  const p = probes.find((x) => x.domain === domain);
+  $("maintPanelTitle").textContent = t("maintTitle") + " - " + domain;
+  $("maintStateHint").textContent = maintStateText(p);
+  $("maintStatusHint").textContent = "";
+  $("maintClearBtn").style.display = inMaintenance(p) ? "" : "none";
+  renderMaintDurations();
+  $("maintPanel").classList.add("open"); $("maintOverlay").classList.add("open");
+}
+function closeMaintPanel() { maintPanelDomain = null; $("maintPanel").classList.remove("open"); $("maintOverlay").classList.remove("open"); }
+async function setMaintenance(minutes) {
+  if (!maintPanelDomain) return;
+  const hint = $("maintStatusHint"); hint.textContent = "";
+  try {
+    await api("/api/probes/maintenance", { method: "POST", body: JSON.stringify({ domain: maintPanelDomain, minutes }) });
+    await refresh();
+    openMaintPanel(maintPanelDomain);
+    $("maintStatusHint").textContent = minutes ? t("maintSetDone") : t("maintCleared");
+  } catch (err) { hint.textContent = err.message; }
+}
+$("maintCloseBtn").addEventListener("click", closeMaintPanel);
+$("maintPanelCloseBtn").addEventListener("click", closeMaintPanel);
+$("maintOverlay").addEventListener("click", closeMaintPanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMaintPanel(); });
+$("maintClearBtn").addEventListener("click", guardButton($("maintClearBtn"), () => setMaintenance(0)));
 function setStatsRange(days) {
   statsDays = days;
   $("stats7Btn").classList.toggle("primary", days === 7);
@@ -1255,6 +1329,7 @@ function render() {
       '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + '</span>' +
       (p.divergent ? '<span class="badge divergent">' + esc(t("divergent")) + "</span>" : "") +
       (p.latencyBands ? '<span class="badge bands">' + esc(t("bandsCustom")) + "</span>" : "") +
+      (inMaintenance(p) ? '<span class="badge maintenance">' + esc(t("maintBadge")) + "</span>" : "") +
       '<span class="round-info">' + esc(roundInfo) + "</span></div>" +
       '<div class="reason">' + lines.reason + "</div>" +
       (lines.stage ? '<div class="stage-line">' + esc(lines.stage) + "</div>" : "") +
@@ -1270,6 +1345,7 @@ function render() {
       '<button type="button" data-act="details">' + t("channelDetails") + '</button>' +
       '<button type="button" data-act="stats">' + t("stats") + '</button>' +
       '<button type="button" data-act="bands">' + t("bandsTitle") + '</button>' +
+      '<button type="button" data-act="maint">' + t("maintBtn") + '</button>' +
       '<button type="button" data-act="pause">' + (p.paused ? t("resume") : t("pause")) + "</button>" +
       '<button type="button" class="danger" data-act="delete">' + t("del") + '</button>' +
       "</div>";
@@ -1284,6 +1360,7 @@ function render() {
     card.querySelector('[data-act="details"]').addEventListener("click", () => openChannelPanel(p.domain, channelText));
     card.querySelector('[data-act="stats"]').addEventListener("click", () => openStatsPanel(p.domain));
     card.querySelector('[data-act="bands"]').addEventListener("click", () => openBandsPanel(p.domain));
+    card.querySelector('[data-act="maint"]').addEventListener("click", () => openMaintPanel(p.domain));
     pauseBtn.addEventListener("click", guardButton(pauseBtn, () => togglePause(p.domain, !p.paused)));
     deleteBtn.addEventListener("click", guardButton(deleteBtn, async () => { if (confirm(t("confirmDelete") + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } }));
     grid.appendChild(card);
@@ -1645,6 +1722,10 @@ function applyLang() {
   $("statsViewAvailBtn").textContent = t("statsViewAvail"); $("statsViewStagesBtn").textContent = t("statsViewStages");
   $("statsLegendAvail").textContent = t("statsUptime"); $("statsLegendLat").textContent = t("statsLatency");
   $("statsPanelCloseBtn").textContent = t("close");
+  $("maintPanel").setAttribute("aria-label", t("maintTitle"));
+  $("maintClearBtn").textContent = t("maintClear");
+  $("maintPanelCloseBtn").textContent = t("close");
+  if (maintPanelDomain) { $("maintPanelTitle").textContent = t("maintTitle") + " - " + maintPanelDomain; const mp = probes.find((x) => x.domain === maintPanelDomain); $("maintStateHint").textContent = maintStateText(mp); $("maintClearBtn").style.display = inMaintenance(mp) ? "" : "none"; renderMaintDurations(); }
   if (statsPanelDomain) { $("statsPanelTitle").textContent = t("stats") + " - " + statsPanelDomain; if (lastStatsData) renderStats(lastStatsData); }
   $("nodesBtn").textContent = t("nodes");
   $("nodesPanel").setAttribute("aria-label", t("nodes"));

@@ -126,6 +126,10 @@ function newProbe(domain) {
     certExpiring: false,
     // Per-domain latency-band overrides; null = global LATENCY_BANDS.
     latencyBands: null,
+    // Maintenance window end (epoch ms); null = none. The node sends
+    // no alerts, so this is display state synced from the central
+    // probe list; the Worker enforces the silence.
+    maintenanceUntil: null,
     history: [], // last 40 statuses, oldest first
     lastResult: null,
   };
@@ -141,6 +145,7 @@ probes = probes.map((p) => {
   const probe = { ...newProbe(p.domain), ...p, history: Array.isArray(p.history) ? p.history.slice(-40) : [] };
   const bands = parseLatencyBands(probe.latencyBands);
   probe.latencyBands = bands && Object.keys(bands).length ? bands : null;
+  probe.maintenanceUntil = typeof probe.maintenanceUntil === "number" && Number.isFinite(probe.maintenanceUntil) ? probe.maintenanceUntil : null;
   return probe;
 });
 if (probes.length > MAX_PROBES) probes = probes.slice(0, MAX_PROBES);
@@ -718,6 +723,7 @@ function publicProbe(p) {
     certExpiring: p.certExpiring === true,
     latencyLevel: p.latencyLevel || "none",
     latencyBands: p.latencyBands || null,
+    maintenanceUntil: typeof p.maintenanceUntil === "number" ? p.maintenanceUntil : null,
     history: p.history,
     lastResult: p.lastResult,
   };
@@ -919,6 +925,25 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === "/api/probes/maintenance" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const d = normalizeDomain(body.domain);
+      const p = probes.find((x) => x.domain === d);
+      if (!p) { sendJson(res, 404, { error: "Unknown domain" }); return; }
+      if (body.minutes !== undefined) {
+        if (body.minutes === null || body.minutes === 0) {
+          p.maintenanceUntil = null;
+        } else if (typeof body.minutes !== "number" || !Number.isFinite(body.minutes) || body.minutes < 1 || body.minutes > 1440) {
+          sendJson(res, 400, { error: "Invalid maintenance window: minutes must be 1..1440, or 0/null to clear" }); return;
+        } else {
+          p.maintenanceUntil = Date.now() + Math.round(body.minutes * 60000);
+        }
+        persistProbes();
+      }
+      sendJson(res, 200, { probes: probes.map(publicProbe) });
+      return;
+    }
+
     if (pathname === "/api/probes/pause" && req.method === "POST") {
       const body = JSON.parse(await readBody(req) || "{}");
       const d = normalizeDomain(body.domain);
@@ -1109,7 +1134,8 @@ async function syncProbesFromCentral(baseUrl) {
     if (!domain) continue;
     const existing = probes.find((x) => x.domain === domain);
     const bands = parseLatencyBands(p.latencyBands);
-    next.push({ ...(existing || newProbe(domain)), domain, paused: p.paused === true, latencyBands: bands && Object.keys(bands).length ? bands : null });
+    const maintenanceUntil = typeof p.maintenanceUntil === "number" && Number.isFinite(p.maintenanceUntil) ? p.maintenanceUntil : null;
+    next.push({ ...(existing || newProbe(domain)), domain, paused: p.paused === true, latencyBands: bands && Object.keys(bands).length ? bands : null, maintenanceUntil });
   }
   probes = next.slice(0, MAX_PROBES);
   persistProbes();
