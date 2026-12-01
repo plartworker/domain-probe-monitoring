@@ -231,6 +231,85 @@ function requestPassword(request) {
   return request.headers.get("x-probe-password") || "";
 }
 
+// Brute-force protection: failed password guesses are counted per
+// client IP in D1. 5 failures inside 15 minutes lock that IP out of
+// password checks for 15 minutes; while locked, no guess can succeed
+// on any password endpoint (including the /api/auth/status oracle),
+// so a correct password cannot land until the lock expires. Only
+// non-empty guesses are counted: a request without a password
+// carries no guess. A successful check clears the IP's record.
+// State lives in D1 (row auth-fail:<ip>), not memory, because Worker
+// isolates are stateless.
+const AUTH_MAX_FAILURES = 5;
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_LOCK_MS = 15 * 60 * 1000;
+
+function clientIp(request) {
+  const cf = request.headers.get("cf-connecting-ip");
+  if (cf) return cf.trim();
+  const xff = request.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0].trim() || "unknown";
+  return "unknown";
+}
+
+async function getAuthFailures(env, ip) {
+  try {
+    const row = await env.PROBE_DB.prepare("SELECT value FROM kv_store WHERE key = ?1").bind("auth-fail:" + ip).first();
+    if (!row || typeof row.value !== "string") return null;
+    const rec = JSON.parse(row.value);
+    if (!rec || typeof rec !== "object") return null;
+    return rec;
+  } catch {
+    return null;
+  }
+}
+
+async function authLockRemainingS(env, ip) {
+  const rec = await getAuthFailures(env, ip);
+  if (!rec || !rec.lockedUntil) return 0;
+  const s = Math.ceil((rec.lockedUntil - Date.now()) / 1000);
+  return s > 0 ? s : 0;
+}
+
+async function noteAuthFailure(env, ip) {
+  const now = Date.now();
+  let rec = await getAuthFailures(env, ip);
+  if (!rec || (rec.lockedUntil && now >= rec.lockedUntil) || (rec.firstAt && now - rec.firstAt > AUTH_WINDOW_MS)) {
+    rec = { count: 0, firstAt: now, lockedUntil: 0 };
+  }
+  rec.count += 1;
+  if (rec.count >= AUTH_MAX_FAILURES) rec.lockedUntil = now + AUTH_LOCK_MS;
+  await dbPut(env, "auth-fail:" + ip, JSON.stringify(rec));
+  return rec;
+}
+
+async function clearAuthFailures(env, ip) {
+  await dbDelete(env, "auth-fail:" + ip);
+}
+
+// Verifies one password guess under the limiter. Returns "ok",
+// "wrong", or "locked" (with retryAfter seconds).
+async function verifyPassword(env, state, request, password) {
+  const ip = clientIp(request);
+  const lockedFor = await authLockRemainingS(env, ip);
+  if (lockedFor > 0) return { result: "locked", retryAfter: lockedFor };
+  if (await checkPassword(state, password)) {
+    await clearAuthFailures(env, ip);
+    return { result: "ok" };
+  }
+  if (typeof password === "string" && password) {
+    const rec = await noteAuthFailure(env, ip);
+    if (rec.lockedUntil && Date.now() < rec.lockedUntil) {
+      return { result: "locked", retryAfter: Math.ceil((rec.lockedUntil - Date.now()) / 1000) };
+    }
+  }
+  return { result: "wrong" };
+}
+
+function lockedResponse(retryAfter) {
+  return jsonResponse({ error: "Too many failed attempts, try again later" }, 429, { "Retry-After": String(retryAfter) });
+}
+
 async function dbPut(env, key, value) {
   await env.PROBE_DB.prepare(
     "INSERT INTO kv_store (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
@@ -1210,10 +1289,10 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 
 // ---------- Request handling ----------
 
-function jsonResponse(obj, statusCode) {
+function jsonResponse(obj, statusCode, extraHeaders) {
   return new Response(JSON.stringify(obj), {
     status: statusCode || 200,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+    headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, extraHeaders || {}),
   });
 }
 
@@ -1282,13 +1361,17 @@ export default {
       // Auth: viewing (GET) is open so anyone with the link can watch;
       // every change (POST) needs the management password.
       if (pathname === "/api/auth/status" && request.method === "GET") {
-        const authed = state.passwordSet ? await checkPassword(state, requestPassword(request)) : false;
+        const authed = state.passwordSet
+          ? (await verifyPassword(env, state, request, requestPassword(request))).result === "ok"
+          : false;
         return jsonResponse({ passwordSet: state.passwordSet, authed });
       }
       if (pathname === "/api/auth/login" && request.method === "POST") {
         const body = await readJsonBody(request);
         if (!state.passwordSet) return jsonResponse({ ok: true, passwordSet: false });
-        if (await checkPassword(state, body.password)) return jsonResponse({ ok: true });
+        const v = await verifyPassword(env, state, request, body.password);
+        if (v.result === "ok") return jsonResponse({ ok: true });
+        if (v.result === "locked") return lockedResponse(v.retryAfter);
         return jsonResponse({ error: "Wrong password" }, 401);
       }
       if (pathname === "/api/auth/password" && request.method === "POST") {
@@ -1296,15 +1379,19 @@ export default {
         if (typeof body.newPassword !== "string" || body.newPassword.length < 4) {
           return jsonResponse({ error: "Password must be at least 4 characters" }, 400);
         }
-        if (state.passwordSet && !(await checkPassword(state, body.currentPassword))) {
-          return jsonResponse({ error: "Current password is wrong" }, 401);
+        if (state.passwordSet) {
+          const v = await verifyPassword(env, state, request, body.currentPassword);
+          if (v.result === "locked") return lockedResponse(v.retryAfter);
+          if (v.result !== "ok") return jsonResponse({ error: "Current password is wrong" }, 401);
         }
         await savePassword(env, body.newPassword);
         return jsonResponse({ ok: true });
       }
       const isMutation = request.method === "POST" && pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/");
-      if (isMutation && state.passwordSet && !(await checkPassword(state, requestPassword(request)))) {
-        return jsonResponse({ error: "Unauthorized: management password required" }, 401);
+      if (isMutation && state.passwordSet) {
+        const v = await verifyPassword(env, state, request, requestPassword(request));
+        if (v.result === "locked") return lockedResponse(v.retryAfter);
+        if (v.result !== "ok") return jsonResponse({ error: "Unauthorized: management password required" }, 401);
       }
 
       if (pathname === "/api/badge.svg" && request.method === "GET") {

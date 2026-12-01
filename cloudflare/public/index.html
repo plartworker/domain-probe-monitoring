@@ -354,7 +354,7 @@ const I18N = {
     authPassword: "管理密码", authUnlock: "解锁", authLock: "锁定", authChange: "修改密码", authSetPassword: "设置管理密码",
     authAgain: "再输一次", authNewPassword: "新密码", authSavePassword: "保存密码", authSaveNew: "保存新密码",
     authUnlocked: "已解锁，可以修改。", authNote: "查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。",
-    authWrong: "密码不对，请重新输入。", authRequired: "需要管理密码，请先解锁。",
+    authWrong: "密码不对，请重新输入。", authLocked: "尝试次数过多，已暂时锁定，请稍后再试。", authRequired: "需要管理密码，请先解锁。",
     authMismatch: "两次输入不一致。", authTooShort: "密码至少 4 位。", authSaved: "密码已保存。", authNeedUnlock: "请先在上方解锁后再修改。", authManage: "管理密码", authUnlockedShort: "已解锁",
     share: "分享状态页", shareStatusLink: "状态页链接", shareBadge: "状态徽章", shareMarkdown: "Markdown", shareHtml: "HTML",
     shareCopyLink: "复制链接", shareOpen: "在新标签页打开", shareCopyMd: "复制 Markdown", shareCopyHtml: "复制 HTML",
@@ -394,7 +394,7 @@ const I18N = {
     authPassword: "Management password", authUnlock: "Unlock", authLock: "Lock", authChange: "Change password", authSetPassword: "Set management password",
     authAgain: "Again", authNewPassword: "New password", authSavePassword: "Save password", authSaveNew: "Save new password",
     authUnlocked: "Unlocked. You can now make changes.", authNote: "Viewing needs no password. Changes (add, delete, pause, background, alert settings) need the management password.",
-    authWrong: "Wrong password. Try again.", authRequired: "Management password required. Unlock first.",
+    authWrong: "Wrong password. Try again.", authLocked: "Too many failed attempts. Locked, try again later.", authRequired: "Management password required. Unlock first.",
     authMismatch: "Passwords do not match.", authTooShort: "Password must be at least 4 characters.", authSaved: "Password saved.", authNeedUnlock: "Unlock above before making changes.", authManage: "Management password", authUnlockedShort: "Unlocked",
     share: "Share status page", shareStatusLink: "Status page URL", shareBadge: "Status badge", shareMarkdown: "Markdown", shareHtml: "HTML",
     shareCopyLink: "Copy link", shareOpen: "Open in new tab", shareCopyMd: "Copy Markdown", shareCopyHtml: "Copy HTML",
@@ -558,6 +558,13 @@ async function api(path, opts) {
   try {
     const res = await fetch(path, Object.assign({ headers, signal: ctrl.signal }, opts || {}));
     const data = await res.json().catch(() => ({}));
+    if (res.status === 429) {
+      // Rate-limited: do not clear the stored password or touch the
+      // panel state; the lock is per-IP and temporary.
+      const e = new Error(t("authLocked"));
+      e.status = 429;
+      throw e;
+    }
     if (res.status === 401) {
       try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
       authState.passwordSet = true; authState.authed = false; renderPwdPanel();
@@ -613,7 +620,7 @@ $("pwdUnlockBtn").addEventListener("click", guardButton($("pwdUnlockBtn"), async
     await api("/api/auth/login", { method: "POST", body: JSON.stringify({ password: pw }) });
     try { sessionStorage.setItem(AUTH_KEY, pw); } catch (e) {}
     authState.authed = true; $("pwdPassword").value = ""; renderPwdPanel(); closePwdPanel();
-  } catch (err) { $("pwdHint").textContent = t("authWrong"); }
+  } catch (err) { $("pwdHint").textContent = err.status === 429 ? err.message : t("authWrong"); }
 }));
 $("pwdPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pwdUnlockBtn").click(); });
 $("pwdLockBtn").addEventListener("click", () => {
