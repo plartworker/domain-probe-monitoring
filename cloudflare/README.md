@@ -14,6 +14,8 @@ Maintenance writes (Worker only): `POST /api/admin/kv` with `{ key, value }` ups
 
 Public status page and badge (Worker only): `GET /status` serves a read-only page with no password UI and no mutation controls (`?lang=en` for English, `?domain=` to show one probe), and `GET /badge.svg` (alias `/api/badge.svg`) serves a shields-style SVG badge showing the overall state, or one probe's state with `?domain=` (`?label=` overrides the badge's left-hand text). The main page's share panel shows the status-page link and copyable Markdown/HTML badge snippets.
 
+Multi-node reporting (Worker only, phase 1): reporter nodes upload their own round results to `POST /api/nodes/report`, authenticated by a node token (`x-node-token` header) issued from the page's Nodes panel (management password required; the token is bound to its node ID and stored only as a salted SHA-256 hash in the `node-tokens` row). Only the latest report per node is kept (`node-report:<nodeId>`); `GET /api/nodes` returns all reports with a `stale` flag after 3 minutes without a report. The Node version runs as a reporter with `REPORT_MODE=1` (see the root README); phase 1 is display-only — alerts still follow this Worker alone, with no consensus.
+
 ## Deploy with Wrangler (CLI)
 
 Run these commands from this `cloudflare/` directory.

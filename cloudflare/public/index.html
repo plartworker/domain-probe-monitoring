@@ -52,18 +52,18 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay, .stats-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
-.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open, .stats-overlay.open { display: block; }
-.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel, .stats-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
-.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3, .stats-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay, .stats-overlay, .nodes-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open, .stats-overlay.open, .nodes-overlay.open { display: block; }
+.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel, .stats-panel, .nodes-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3, .stats-panel h3, .nodes-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
 .backup-panel h3 { font-size: 1.375rem; font-weight: 800; }
-.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open, .stats-panel.open { display: block; }
-.bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row, .backup-panel .row, .stats-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open, .stats-panel.open, .nodes-panel.open { display: block; }
+.bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row, .backup-panel .row, .stats-panel .row, .nodes-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .pwd-panel .row input, .share-panel .row input, .alert-panel input, .backup-panel .row input { width: 100%; }
 .pwd-panel .row .btn-row, .share-panel .row .btn-row, .backup-panel .row .btn-row { display: flex; gap: 8px; }
-.pwd-head, .share-head, .alert-head, .channel-head, .backup-head, .stats-head { display: flex; align-items: center; justify-content: space-between; }
+.pwd-head, .share-head, .alert-head, .channel-head, .backup-head, .stats-head, .nodes-head { display: flex; align-items: center; justify-content: space-between; }
 .pwd-head h3, .share-head h3, .alert-head h3, .backup-head h3 { margin: 0; }
-.pwd-close, .share-close, .alert-close, .channel-close, .backup-close, .stats-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
+.pwd-close, .share-close, .alert-close, .channel-close, .backup-close, .stats-close, .nodes-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
 #shareBadgePreview { align-self: flex-start; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
 .hint { font-size: 0.929rem; color: #6b7280; word-break: break-all; }
@@ -113,6 +113,12 @@ label { font-size: 1rem; }
 .stats-legend i.line { display: inline-block; width: 14px; height: 2px; background: #f59e0b; vertical-align: middle; margin-right: 4px; }
 #statsChart { margin-bottom: 8px; }
 #statsChart svg { width: 100%; height: auto; display: block; }
+.nodes-panel { width: min(480px, calc(100vw - 2rem)); }
+.nodes-head h3 { margin: 0; }
+.node-line { color: #6b7280; font-size: 0.929rem; margin-top: 4px; word-break: break-all; }
+.node-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
+.node-item .hint { display: block; }
+#nodesTokenOut { width: 100%; font-family: monospace; }
 .channel-close { color: #374151; }
 #events { padding: 10px 12px; margin-top: 8px; }
 #alertSummaryLines { display: block; }
@@ -176,6 +182,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
       <button id="alertBtn" type="button" aria-expanded="false">提醒设置</button>
       <button id="shareBtn" type="button" aria-expanded="false">分享状态页</button>
       <button id="backupBtn" type="button" aria-expanded="false">备份配置</button>
+      <button id="nodesBtn" type="button" aria-expanded="false">节点</button>
     </div>
     <div class="add-row add-section">
       <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
@@ -350,6 +357,18 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
   <span class="hint" id="statsHint"></span>
   <div class="row"><button id="statsPanelCloseBtn" type="button">关闭</button></div>
 </div>
+<div class="nodes-overlay" id="nodesOverlay"></div>
+<div class="nodes-panel" id="nodesPanel" role="dialog" aria-label="节点">
+  <div class="nodes-head"><h3 id="nodesPanelTitle">节点</h3><button class="nodes-close" id="nodesCloseBtn" type="button" aria-label="关闭">×</button></div>
+  <div id="nodesList"></div>
+  <div class="row">
+    <input type="text" id="nodeIdInput" autocomplete="off" placeholder="节点 ID（如：法兰克福），留空自动生成">
+    <div class="btn-row"><button type="button" class="primary" id="nodeIssueBtn">签发令牌</button></div>
+    <input type="text" id="nodesTokenOut" readonly style="display:none" autocomplete="off">
+    <span class="hint" id="nodesHint"></span>
+  </div>
+  <div class="row"><button id="nodesPanelCloseBtn" type="button">关闭</button></div>
+</div>
 <script>
 const DNS_TYPES = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SRV"];
 const DEFAULT_BG = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
@@ -417,6 +436,10 @@ const I18N = {
     channelDetails: "通道详情", pause: "暂停", resume: "恢复", del: "删除",
     stats: "历史统计", statsUptime: "可用率", statsAvgLatency: "平均延迟", statsChecks: "检查次数",
     stats7: "7 天", stats30: "30 天", statsEmpty: "暂无历史数据，统计从今天开始积累。", statsLatency: "延迟",
+    nodes: "节点", nodesEmpty: "暂无节点上报。先签发一个令牌，再到节点机器上运行 reporter。", nodesIssue: "签发令牌",
+    nodesNodeId: "节点 ID（如：法兰克福），留空自动生成", nodesTokenOnce: "令牌只显示一次，请立即复制保存。",
+    nodesLastReport: "最后上报", nodesJustNow: "刚刚", nodesAgo: "{n} 分钟前", nodesStale: "失联",
+    nodesRemove: "删除", nodesConfirmRemove: "删除节点 ", nodesLine: "节点", nodesProbes: "{n} 个探针",
     confirmDelete: "删除 ", couldNotAdd: "无法添加：", imageTooBig: "图片超过 10MB",
     bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景",
     checkAllNow: "立即巡检", addProbe: "添加探针", pollInterval: "巡检间隔",
@@ -460,6 +483,10 @@ const I18N = {
     channelDetails: "Channel details", pause: "Pause", resume: "Resume", del: "Delete",
     stats: "History", statsUptime: "Uptime", statsAvgLatency: "Avg latency", statsChecks: "Checks",
     stats7: "7 days", stats30: "30 days", statsEmpty: "No history yet — stats accumulate from today.", statsLatency: "Latency",
+    nodes: "Nodes", nodesEmpty: "No node reports yet. Issue a token, then run the reporter on the node machine.", nodesIssue: "Issue token",
+    nodesNodeId: "Node ID (e.g. frankfurt), blank for auto", nodesTokenOnce: "The token is shown only once — copy it now.",
+    nodesLastReport: "Last report", nodesJustNow: "just now", nodesAgo: "{n}m ago", nodesStale: "unreachable",
+    nodesRemove: "Remove", nodesConfirmRemove: "Remove node ", nodesLine: "Nodes", nodesProbes: "{n} probes",
     confirmDelete: "Delete ", couldNotAdd: "Could not add: ", imageTooBig: "Image is larger than 10MB",
     bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background",
     checkAllNow: "Check all now", addProbe: "Add probe", pollInterval: "Poll interval",
@@ -886,6 +913,71 @@ function statsSvg(series) {
   s += "</svg>";
   return s;
 }
+
+// Multi-node reports (phase 1): the page polls GET /api/nodes at
+// most once per 30s (reports land once a minute, so fresher polling
+// would only burn D1 reads). Each card shows one line per reporting
+// node; with no nodes the line is hidden entirely. Phase 1 changes
+// no alert logic: the line is display-only.
+let nodeReports = [];
+let lastNodesFetch = 0;
+async function fetchNodes(force) {
+  const now = Date.now();
+  if (!force && now - lastNodesFetch < 30000) return;
+  lastNodesFetch = now;
+  try {
+    const d = await api("/api/nodes");
+    nodeReports = Array.isArray(d.nodes) ? d.nodes : [];
+  } catch (e) { /* viewing stays up even if the nodes read fails */ }
+}
+function nodeLineFor(p) {
+  if (!nodeReports.length) return "";
+  const parts = nodeReports.map((n) => {
+    const r = (n.results || []).find((x) => x.domain === p.domain);
+    if (n.stale) return esc(n.nodeId) + " " + t("nodesStale") + "（" + fmtTime(new Date(typeof n.receivedAt === "number" ? n.receivedAt : Date.now()).toISOString()) + "）";
+    if (!r) return esc(n.nodeId) + " —";
+    let s = esc(n.nodeId) + " " + statusLabel(r.status);
+    if (r.status === "offline" && r.failureStage) s += "@" + esc(r.failureStage);
+    if (r.checkedAt) s += " " + fmtTime(r.checkedAt);
+    return s;
+  });
+  return esc(t("nodesLine")) + " · " + parts.join(" · ");
+}
+function renderNodesPanel() {
+  const list = $("nodesList");
+  if (!nodeReports.length) { list.innerHTML = '<div class="hint">' + esc(t("nodesEmpty")) + "</div>"; return; }
+  list.innerHTML = nodeReports.map((n) => {
+    const age = n.stale ? t("nodesStale") : (n.ageMs < 60000 ? t("nodesJustNow") : t("nodesAgo").replace("{n}", String(Math.round(n.ageMs / 60000))));
+    return '<div class="node-item"><div><b>' + esc(n.nodeId) + "</b><span class=\"hint\">" + esc(t("nodesLastReport")) + " " + esc(age) + " · " + esc(t("nodesProbes").replace("{n}", String(n.results.length))) + "</span></div>" +
+      '<button type="button" class="danger" data-node="' + esc(n.nodeId) + '">' + esc(t("nodesRemove")) + "</button></div>";
+  }).join("");
+  list.querySelectorAll("[data-node]").forEach((btn) => btn.addEventListener("click", guardButton(btn, async () => {
+    if (!confirm(t("nodesConfirmRemove") + btn.dataset.node + "?")) return;
+    await api("/api/nodes/remove", { method: "POST", body: JSON.stringify({ id: btn.dataset.node }) });
+    await fetchNodes(true); renderNodesPanel();
+  })));
+}
+async function openNodesPanel() {
+  $("nodesPanel").classList.add("open"); $("nodesOverlay").classList.add("open");
+  $("nodesBtn").setAttribute("aria-expanded", "true");
+  await fetchNodes(true); renderNodesPanel();
+}
+function closeNodesPanel() { $("nodesPanel").classList.remove("open"); $("nodesOverlay").classList.remove("open"); $("nodesBtn").setAttribute("aria-expanded", "false"); }
+$("nodesBtn").addEventListener("click", (e) => { e.stopPropagation(); $("nodesPanel").classList.contains("open") ? closeNodesPanel() : openNodesPanel(); });
+$("nodesCloseBtn").addEventListener("click", closeNodesPanel);
+$("nodesPanelCloseBtn").addEventListener("click", closeNodesPanel);
+$("nodesOverlay").addEventListener("click", closeNodesPanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeNodesPanel(); });
+$("nodeIssueBtn").addEventListener("click", guardButton($("nodeIssueBtn"), async () => {
+  const nodeId = $("nodeIdInput").value.trim();
+  const d = await api("/api/nodes/token", { method: "POST", body: JSON.stringify(nodeId ? { nodeId } : {}) });
+  $("nodesTokenOut").value = d.token;
+  $("nodesTokenOut").style.display = "block";
+  $("nodesTokenOut").select();
+  $("nodesHint").textContent = t("nodesTokenOnce") + " (" + d.nodeId + ")";
+  await fetchNodes(true); renderNodesPanel();
+}));
+$("nodesTokenOut").addEventListener("click", function () { this.select(); });
 $("shareCopyUrlBtn").addEventListener("click", () => copyShareText($("shareStatusUrl").value));
 $("shareCopyMdBtn").addEventListener("click", () => copyShareText($("shareMarkdown").value));
 $("shareCopyHtmlBtn").addEventListener("click", () => copyShareText($("shareHtml").value));
@@ -934,6 +1026,7 @@ function render() {
     const hist = (p.history || []).map((s) => '<span class="' + esc(s) + '" title="' + esc(s) + '"></span>').join("");
     const channels = p.lastResult ? JSON.stringify(p.lastResult.channels, null, 2) : "No probe yet.";
     const roundInfo = p.lastCheckAt ? fmtTime(p.lastCheckAt) + " · " + t("thisRound") + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") : "—";
+    const nLine = nodeLineFor(p);
     card.innerHTML =
       '<div class="card-head"><span class="drag-handle" title="' + esc(t("dragToReorder")) + '">&#x283F;</span>' +
       '<button type="button" class="move-btn" data-act="up" title="' + esc(t("moveUp")) + '"' + (canUp ? "" : " disabled") + '>&#x2191;</button>' +
@@ -948,6 +1041,7 @@ function render() {
       '<div class="meta-line">' + t("availability") + " " + (p.availability == null ? "—" : p.availability + "%") +
       " &middot; " + t("average") + " " + (p.averageLatencyMs == null ? "—" : p.averageLatencyMs + " ms") +
       " &middot; " + t("checkedTimes").replace("{n}", String(p.checkCount)) + "</div>" +
+      (nLine ? '<div class="node-line">' + nLine + "</div>" : "") +
       '<div class="card-actions">' +
       '<button type="button" class="primary" data-act="check">' + t("checkNow") + '</button>' +
       '<button type="button" data-act="details">' + t("channelDetails") + '</button>' +
@@ -1101,6 +1195,7 @@ async function refresh() {
     const times = data.probes.map((p) => p.lastCheckAt ? new Date(p.lastCheckAt).getTime() : 0).filter(Boolean);
     if (times.length) lastRoundAt = new Date(Math.max.apply(null, times));
   }
+  await fetchNodes(false);
   render(); recordEvents([...(data.events || []), ...events]);
 }
 
@@ -1325,6 +1420,13 @@ function applyLang() {
   $("statsLegendAvail").textContent = t("statsUptime"); $("statsLegendLat").textContent = t("statsLatency");
   $("statsPanelCloseBtn").textContent = t("close");
   if (statsPanelDomain) { $("statsPanelTitle").textContent = t("stats") + " - " + statsPanelDomain; if (lastStatsData) renderStats(lastStatsData); }
+  $("nodesBtn").textContent = t("nodes");
+  $("nodesPanel").setAttribute("aria-label", t("nodes"));
+  $("nodesPanelTitle").textContent = t("nodes");
+  $("nodeIdInput").placeholder = t("nodesNodeId");
+  $("nodeIssueBtn").textContent = t("nodesIssue");
+  $("nodesPanelCloseBtn").textContent = t("close");
+  if ($("nodesPanel").classList.contains("open")) renderNodesPanel();
   $("bgPanel").setAttribute("aria-label", t("bgPanelLabel"));
   $("bgPanelTitle").textContent = t("bgPanelLabel");
   $("brightnessLabel").textContent = t("brightness");

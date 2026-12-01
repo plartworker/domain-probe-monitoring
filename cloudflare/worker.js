@@ -350,6 +350,52 @@ async function saveEvents(env, events) {
   await dbPut(env, "events", JSON.stringify(events.slice(0, 50)));
 }
 
+// Multi-node reporting (phase 1): reporter nodes upload their own
+// round results; the Worker stores only the latest report per node
+// (row "node-report:<nodeId>"). A node older than NODE_STALE_MS
+// without a report counts as unreachable.
+const NODE_STALE_MS = 3 * 60 * 1000;
+
+// Node tokens: each is a random 256-bit secret shown once at
+// issuance; only its salted SHA-256 hash is stored (row
+// "node-tokens": [{id, nodeId, salt, hash, createdAt}]). A token
+// authenticates report uploads only — never management changes —
+// and is bound to the nodeId given at issuance. A wrong token is a
+// plain 401: guessing a 256-bit random token is infeasible, so no
+// lockout counter is kept.
+async function loadNodeTokens(env) {
+  try {
+    const row = await env.PROBE_DB.prepare("SELECT value FROM kv_store WHERE key = ?1").bind("node-tokens").first();
+    if (row && typeof row.value === "string") {
+      const list = JSON.parse(row.value);
+      if (Array.isArray(list)) return list.filter((t) => t && typeof t === "object" && typeof t.salt === "string" && typeof t.hash === "string" && typeof t.nodeId === "string");
+    }
+  } catch { /* a corrupt row behaves as no tokens */ }
+  return [];
+}
+
+async function saveNodeTokens(env, list) {
+  await dbPut(env, "node-tokens", JSON.stringify(list));
+}
+
+async function checkNodeToken(env, token) {
+  if (typeof token !== "string" || !token) return null;
+  const list = await loadNodeTokens(env);
+  for (const t of list) {
+    if ((await sha256Hex(t.salt + ":" + token)) === t.hash) return t;
+  }
+  return null;
+}
+
+async function readNodeReports(env) {
+  const all = await env.PROBE_DB.prepare("SELECT key, value FROM kv_store WHERE key LIKE 'node-report:%'").all();
+  const rows = ((all && all.results) || []).map((r) => {
+    try { return JSON.parse(r.value); } catch { return null; }
+  }).filter((r) => r && typeof r === "object" && typeof r.nodeId === "string" && Array.isArray(r.results));
+  rows.sort((a, b) => String(a.nodeId).localeCompare(String(b.nodeId)));
+  return rows;
+}
+
 async function saveAlertSettings(env, settings) {
   await dbPut(env, "alert-settings", JSON.stringify(settings));
 }
@@ -1527,7 +1573,7 @@ export default {
         await savePassword(env, body.newPassword);
         return jsonResponse({ ok: true });
       }
-      const isMutation = request.method === "POST" && pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/");
+      const isMutation = request.method === "POST" && pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/") && pathname !== "/api/nodes/report";
       if (isMutation && state.passwordSet) {
         const v = await verifyPassword(env, state, request, requestPassword(request));
         if (v.result === "locked") return lockedResponse(v.retryAfter);
@@ -1593,6 +1639,85 @@ export default {
           avgLatencyMs: samples ? Math.round(sumMs / samples) : null,
           series,
         });
+      }
+
+      if (pathname === "/api/nodes" && request.method === "GET") {
+        const now = Date.now();
+        const nodes = await readNodeReports(env);
+        return jsonResponse({ nodes: nodes.map((n) => ({ ...n, ageMs: now - (typeof n.receivedAt === "number" ? n.receivedAt : 0), stale: now - (typeof n.receivedAt === "number" ? n.receivedAt : 0) > NODE_STALE_MS })) });
+      }
+
+      // Issuing and removing node tokens are management changes, so
+      // the mutation guard above already checked the password.
+      if (pathname === "/api/nodes/token" && request.method === "POST") {
+        let body;
+        try {
+          body = await readJsonBody(request);
+        } catch {
+          body = {};
+        }
+        const nodeId = typeof body.nodeId === "string" && body.nodeId.trim() ? body.nodeId.trim().slice(0, 64) : null;
+        const list = await loadNodeTokens(env);
+        const token = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        const salt = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+        const entry = { id: "token-" + salt.slice(0, 8), nodeId: nodeId || ("node-" + (list.length + 1)), salt, hash: await sha256Hex(salt + ":" + token), createdAt: new Date().toISOString() };
+        list.push(entry);
+        await saveNodeTokens(env, list);
+        return jsonResponse({ ok: true, id: entry.id, nodeId: entry.nodeId, token });
+      }
+
+      if (pathname === "/api/nodes/remove" && request.method === "POST") {
+        let body;
+        try {
+          body = await readJsonBody(request);
+        } catch {
+          return jsonResponse({ error: "Invalid JSON" }, 400);
+        }
+        const id = typeof body.id === "string" ? body.id : (typeof body.nodeId === "string" ? body.nodeId : "");
+        if (!id) return jsonResponse({ error: "id is required" }, 400);
+        const list = (await loadNodeTokens(env)).filter((t) => t.id !== id && t.nodeId !== id);
+        await saveNodeTokens(env, list);
+        await dbDelete(env, "node-report:" + id);
+        return jsonResponse({ ok: true });
+      }
+
+      // Reporter uploads: authenticated by node token, not by the
+      // management password (the mutation guard exempts this path).
+      if (pathname === "/api/nodes/report" && request.method === "POST") {
+        const tokenEntry = await checkNodeToken(env, request.headers.get("x-node-token") || "");
+        if (!tokenEntry) return jsonResponse({ error: "Unauthorized: valid node token required" }, 401);
+        let body;
+        try {
+          body = await readJsonBody(request);
+        } catch {
+          return jsonResponse({ error: "Invalid JSON" }, 400);
+        }
+        const nodeId = typeof body.nodeId === "string" ? body.nodeId.trim() : "";
+        if (!nodeId) return jsonResponse({ error: "nodeId is required" }, 400);
+        if (nodeId !== tokenEntry.nodeId) return jsonResponse({ error: "nodeId does not match this token" }, 403);
+        if (!Array.isArray(body.results) || body.results.length === 0 || body.results.length > MAX_PROBES) {
+          return jsonResponse({ error: "results must be a non-empty array of at most " + MAX_PROBES }, 400);
+        }
+        const results = [];
+        for (const r of body.results) {
+          const domain = normalizeDomain(r && r.domain);
+          if (!domain) return jsonResponse({ error: "invalid domain in results" }, 400);
+          const status = r.status;
+          if (status !== "online" && status !== "degraded" && status !== "offline" && status !== "unknown") {
+            return jsonResponse({ error: "invalid status in results" }, 400);
+          }
+          results.push({
+            domain,
+            status,
+            failureStage: typeof r.failureStage === "string" ? r.failureStage : null,
+            latencyMs: typeof r.latencyMs === "number" && Number.isFinite(r.latencyMs) ? r.latencyMs : null,
+            stageTimings: r.stageTimings && typeof r.stageTimings === "object" ? r.stageTimings : null,
+            checkedAt: typeof r.checkedAt === "string" ? r.checkedAt : null,
+          });
+        }
+        const report = { nodeId, reportedAt: typeof body.reportedAt === "string" ? body.reportedAt : new Date().toISOString(), receivedAt: Date.now(), results };
+        await dbPut(env, "node-report:" + nodeId, JSON.stringify(report));
+        return jsonResponse({ ok: true });
       }
 
       if (pathname === "/api/badge.svg" && request.method === "GET") {

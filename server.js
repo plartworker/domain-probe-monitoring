@@ -971,10 +971,91 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-if (require.main === module) {
-  server.listen(PORT, "0.0.0.0", () => {
-    console.log("Domain Probe Monitoring listening on http://localhost:" + PORT);
+// Reporter mode (multi-node phase 1): instead of serving the page,
+// this process follows the central Worker's probe list and uploads
+// its own round results once per REPORT_INTERVAL_MS. The probe list
+// is the single source of truth on the Worker (managed from the
+// page), so the reporter re-syncs it before every round.
+//   REPORT_MODE=1 REPORT_URL=https://est.cloudknow.cc.cd \
+//   NODE_ID=frankfurt NODE_TOKEN=<issued token> node server.js
+async function syncProbesFromCentral(baseUrl) {
+  const res = await fetch(baseUrl + "/api/probes");
+  if (!res.ok) throw new Error("central GET /api/probes failed: HTTP " + res.status);
+  const data = await res.json();
+  const list = Array.isArray(data.probes) ? data.probes : [];
+  const next = [];
+  for (const p of list) {
+    const domain = normalizeDomain(p && p.domain);
+    if (!domain) continue;
+    const existing = probes.find((x) => x.domain === domain);
+    next.push({ ...(existing || newProbe(domain)), domain, paused: p.paused === true });
+  }
+  probes = next.slice(0, MAX_PROBES);
+  persistProbes();
+}
+
+async function reportOnce(baseUrl, nodeId, token) {
+  await syncProbesFromCentral(baseUrl);
+  const { results } = await runProbeRound(null);
+  const body = {
+    nodeId,
+    reportedAt: new Date().toISOString(),
+    results: results.map((r) => ({
+      domain: r.domain,
+      status: r.status,
+      failureStage: r.failureStage || null,
+      latencyMs: r.latencyMs,
+      stageTimings: r.stageTimings || null,
+      checkedAt: r.checkedAt,
+    })),
+  };
+  const res = await fetch(baseUrl + "/api/nodes/report", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-node-token": token },
+    body: JSON.stringify(body),
   });
+  if (!res.ok) throw new Error("report upload failed: HTTP " + res.status + " " + (await res.text()).slice(0, 200));
+  console.log(new Date().toISOString(), "reported", results.length, "results as", nodeId);
+}
+
+async function startReporter() {
+  const baseUrl = (process.env.REPORT_URL || "").replace(/\/+$/, "");
+  const nodeId = (process.env.NODE_ID || "node-1").trim() || "node-1";
+  const token = process.env.NODE_TOKEN || "";
+  const intervalMs = Math.max(10000, Number(process.env.REPORT_INTERVAL_MS || 60000) || 60000);
+  if (!baseUrl || !/^https?:\/\//.test(baseUrl)) {
+    console.error("REPORT_URL must be set to the central page URL, e.g. https://est.cloudknow.cc.cd");
+    process.exit(1);
+  }
+  if (!token) {
+    console.error("NODE_TOKEN must be set to the token issued from the page (Nodes panel).");
+    process.exit(1);
+  }
+  console.log("Reporter mode: node", nodeId, "->", baseUrl, "every", intervalMs, "ms");
+  let stopped = false;
+  const stop = () => { stopped = true; };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  while (!stopped) {
+    try {
+      await reportOnce(baseUrl, nodeId, token);
+    } catch (err) {
+      console.error(new Date().toISOString(), "reporter cycle failed:", (err && err.message) || err);
+    }
+    if (stopped) break;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  console.log("Reporter stopped.");
+}
+
+if (require.main === module) {
+  if (process.env.REPORT_MODE === "1") {
+    startReporter();
+  } else {
+    server.listen(PORT, "0.0.0.0", () => {
+      console.log("Domain Probe Monitoring listening on http://localhost:" + PORT);
+    });
+  }
 }
 
 module.exports = { server, probeDomain, DNS_TYPES };

@@ -32,7 +32,42 @@ Each domain is judged in four layers, short-circuiting at the first failure, and
 3. **TLS**: a TLS handshake on the open connection, verifying the certificate (expiry and SAN match; the Node version also attaches a CERT_EXPIRING tag when 30 or fewer days remain). A failed handshake, an expired certificate, or a SAN mismatch means offline at the TLS stage. The Worker runtime exposes no peer certificate, so there the TLS stage is proven by a successful HTTPS fetch after a proven TCP connect, and no certificate-expiry tag is available.
 4. **HTTP**: a GET request must complete with status 200 or an explicit 301/302; anything else (5xx, 403/404, timeout) means offline at the HTTP stage.
 
-Latency over a stage's band (DNS 100/500ms, TCP 150/600ms, TLS 200/800ms, TTFB 400/1200ms) never marks a probe offline on its own: it degrades the status, and after 3 consecutive breaching rounds it alerts. Unknown means the probe could not be confirmed. There is no multi-node consensus: this is a single probing node.
+Latency over a stage's band (DNS 100/500ms, TCP 150/600ms, TLS 200/800ms, TTFB 400/1200ms) never marks a probe offline on its own: it degrades the status, and after 3 consecutive breaching rounds it alerts. Unknown means the probe could not be confirmed. Phase 1 multi-node reporting adds extra vantage points whose per-probe results are displayed on each card; there is no consensus yet, so alerts still follow this single node only.
+
+## Reporter node (multi-node, phase 1)
+
+A second machine can probe the same list from its own network and upload its results to the central page (the Cloudflare Worker deployment). The probe list stays managed on the central page; the reporter re-syncs it before every round.
+
+1. On the central page, unlock with the management password, open the toolbar **Nodes** panel, and issue a token for the node ID you will run (e.g. `frankfurt`). The token is shown once — copy it.
+2. On the node machine, from this repository root:
+
+```sh
+REPORT_MODE=1 REPORT_URL=https://est.cloudknow.cc.cd NODE_ID=frankfurt NODE_TOKEN=<token> node server.js
+```
+
+It probes once a minute (`REPORT_INTERVAL_MS` overrides the interval, minimum 10 seconds) and logs each upload. A systemd unit keeps it running:
+
+```ini
+[Unit]
+Description=Domain probe reporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/path/to/domain-probe-monitoring
+Environment=REPORT_MODE=1
+Environment=REPORT_URL=https://est.cloudknow.cc.cd
+Environment=NODE_ID=frankfurt
+EnvironmentFile=/path/to/reporter.env
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+with `reporter.env` containing only `NODE_TOKEN=<token>` (mode `600`). The reporter authenticates with the node token (`x-node-token` header) to `POST /api/nodes/report`; the token is bound to its node ID and is stored on the Worker only as a salted SHA-256 hash. Nodes that stop reporting for over 3 minutes show as unreachable on the page; removing a node (token + last report) is done from the Nodes panel.
 
 ## Note
 
