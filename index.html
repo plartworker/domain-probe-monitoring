@@ -52,17 +52,17 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
-.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open { display: block; }
-.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
-.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
-.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open { display: block; }
-.bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.pwd-panel .row input, .share-panel .row input, .alert-panel input { width: 100%; }
-.pwd-panel .row .btn-row, .share-panel .row .btn-row { display: flex; gap: 8px; }
-.pwd-head, .share-head, .alert-head, .channel-head { display: flex; align-items: center; justify-content: space-between; }
-.pwd-head h3, .share-head h3, .alert-head h3 { margin: 0; }
-.pwd-close, .share-close, .alert-close, .channel-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
+.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open { display: block; }
+.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open { display: block; }
+.bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row, .backup-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.pwd-panel .row input, .share-panel .row input, .alert-panel input, .backup-panel .row input { width: 100%; }
+.pwd-panel .row .btn-row, .share-panel .row .btn-row, .backup-panel .row .btn-row { display: flex; gap: 8px; }
+.pwd-head, .share-head, .alert-head, .channel-head, .backup-head { display: flex; align-items: center; justify-content: space-between; }
+.pwd-head h3, .share-head h3, .alert-head h3, .backup-head h3 { margin: 0; }
+.pwd-close, .share-close, .alert-close, .channel-close, .backup-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
 #shareBadgePreview { align-self: flex-start; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
 .hint { font-size: 0.929rem; color: #6b7280; word-break: break-all; }
@@ -162,6 +162,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
       <button id="pwdBtn" type="button" aria-expanded="false">管理密码</button>
       <button id="alertBtn" type="button" aria-expanded="false">提醒设置</button>
       <button id="shareBtn" type="button" aria-expanded="false">分享状态页</button>
+      <button id="backupBtn" type="button" aria-expanded="false">备份配置</button>
     </div>
     <div class="add-row add-section">
       <input type="text" id="domainInput" placeholder="添加域名，如 example.com（批量用逗号/换行分隔）">
@@ -259,6 +260,23 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
   </div>
   <div class="row"><span class="hint" id="shareNote">只读页面，访客看不到管理按钮、密码入口和设置，只能看在线状态。</span></div>
 </div>
+<div class="backup-overlay" id="backupOverlay"></div>
+<div class="backup-panel" id="backupPanel" role="dialog" aria-label="备份配置">
+  <div class="backup-head"><h3 id="backupTitle">备份配置</h3><button class="backup-close" id="backupCloseBtn" type="button" aria-label="关闭">×</button></div>
+  <div class="row">
+    <span class="hint" id="backupNote">导出探针、提醒设置、巡检间隔、背景和事件；导入可恢复。备份不含管理密码，也不含默认背景图。</span>
+    <div class="btn-row"><button type="button" class="primary" id="backupExportBtn">导出备份</button></div>
+    <span class="hint" id="backupExportHint"></span>
+  </div>
+  <div class="row">
+    <label><span id="backupFileLabel">选择备份文件</span>
+      <input type="file" id="backupFileInput" accept=".json,application/json">
+    </label>
+    <span class="hint" id="backupSummary"></span>
+    <div class="btn-row"><button type="button" class="primary" id="backupImportBtn" disabled>确认导入</button></div>
+    <span class="hint" id="backupHint"></span>
+  </div>
+</div>
 <div class="alert-overlay" id="alertOverlay"></div>
 <div class="alert-panel" id="alertPanel" role="dialog" aria-label="提醒设置">
   <div class="alert-head"><h3 id="alertPanelTitle">提醒设置</h3><button class="alert-close" id="alertCloseBtn" type="button" aria-label="关闭">×</button></div>
@@ -355,6 +373,7 @@ const I18N = {
     authAgain: "再输一次", authNewPassword: "新密码", authSavePassword: "保存密码", authSaveNew: "保存新密码",
     authUnlocked: "已解锁，可以修改。", authNote: "查看不需要密码，修改（添加、删除、暂停、背景、提醒设置）需要管理密码。",
     authWrong: "密码不对，请重新输入。", authLocked: "尝试次数过多，已暂时锁定，请稍后再试。", authRequired: "需要管理密码，请先解锁。",
+    backup: "备份配置", backupNote: "导出探针、提醒设置、巡检间隔、背景和事件；导入可恢复。备份不含管理密码，也不含默认背景图。", backupExport: "导出备份", backupExported: "备份已下载", backupFileLabel: "选择备份文件", backupConfirm: "确认导入", backupImported: "已恢复备份", backupInvalid: "不是有效的备份文件", backupSummary: "{n} 个探针 · 提醒：{a} · 间隔：{i} 秒",
     authMismatch: "两次输入不一致。", authTooShort: "密码至少 4 位。", authSaved: "密码已保存。", authNeedUnlock: "请先在上方解锁后再修改。", authManage: "管理密码", authUnlockedShort: "已解锁",
     share: "分享状态页", shareStatusLink: "状态页链接", shareBadge: "状态徽章", shareMarkdown: "Markdown", shareHtml: "HTML",
     shareCopyLink: "复制链接", shareOpen: "在新标签页打开", shareCopyMd: "复制 Markdown", shareCopyHtml: "复制 HTML",
@@ -395,6 +414,7 @@ const I18N = {
     authAgain: "Again", authNewPassword: "New password", authSavePassword: "Save password", authSaveNew: "Save new password",
     authUnlocked: "Unlocked. You can now make changes.", authNote: "Viewing needs no password. Changes (add, delete, pause, background, alert settings) need the management password.",
     authWrong: "Wrong password. Try again.", authLocked: "Too many failed attempts. Locked, try again later.", authRequired: "Management password required. Unlock first.",
+    backup: "Backup", backupNote: "Exports probes, alert settings, poll interval, background and events; import restores them. No management password, no default background image.", backupExport: "Export backup", backupExported: "Backup downloaded", backupFileLabel: "Choose a backup file", backupConfirm: "Import", backupImported: "Backup restored", backupInvalid: "Not a valid backup file", backupSummary: "{n} probes · alerts: {a} · interval: {i}s",
     authMismatch: "Passwords do not match.", authTooShort: "Password must be at least 4 characters.", authSaved: "Password saved.", authNeedUnlock: "Unlock above before making changes.", authManage: "Management password", authUnlockedShort: "Unlocked",
     share: "Share status page", shareStatusLink: "Status page URL", shareBadge: "Status badge", shareMarkdown: "Markdown", shareHtml: "HTML",
     shareCopyLink: "Copy link", shareOpen: "Open in new tab", shareCopyMd: "Copy Markdown", shareCopyHtml: "Copy HTML",
@@ -687,6 +707,61 @@ $("shareBtn").addEventListener("click", (e) => { e.stopPropagation(); $("sharePa
 $("shareCloseBtn").addEventListener("click", closeSharePanel);
 $("shareOverlay").addEventListener("click", closeSharePanel);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSharePanel(); });
+
+// Config backup: export downloads the current configuration as a
+// JSON file; import restores it. Export needs the management
+// password (the file holds alert secrets); import goes through the
+// usual password gate.
+let pendingBackup = null;
+function openBackupPanel() { $("backupPanel").classList.add("open"); $("backupOverlay").classList.add("open"); $("backupBtn").setAttribute("aria-expanded", "true"); }
+function closeBackupPanel() { $("backupPanel").classList.remove("open"); $("backupOverlay").classList.remove("open"); $("backupBtn").setAttribute("aria-expanded", "false"); }
+$("backupBtn").addEventListener("click", (e) => { e.stopPropagation(); $("backupPanel").classList.contains("open") ? closeBackupPanel() : openBackupPanel(); });
+$("backupCloseBtn").addEventListener("click", closeBackupPanel);
+$("backupOverlay").addEventListener("click", closeBackupPanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBackupPanel(); });
+$("backupExportBtn").addEventListener("click", guardButton($("backupExportBtn"), async () => {
+  $("backupExportHint").textContent = "";
+  try {
+    const data = await api("/api/config/export");
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    const d = new Date(); const pad = (n) => String(n).padStart(2, "0");
+    a.href = URL.createObjectURL(blob);
+    a.download = "domain-probe-backup-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + ".json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    $("backupExportHint").textContent = t("backupExported");
+  } catch (err) { $("backupExportHint").textContent = err.message; }
+}));
+$("backupFileInput").addEventListener("change", () => {
+  pendingBackup = null; $("backupImportBtn").disabled = true; $("backupSummary").textContent = ""; $("backupHint").textContent = "";
+  const f = $("backupFileInput").files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (!data || typeof data !== "object" || data.version !== 1 || !Array.isArray(data.probes)) throw new Error("bad");
+      pendingBackup = data;
+      const alertType = data.alertSettings && data.alertSettings.type ? data.alertSettings.type : "—";
+      const interval = data.settings && data.settings.pollIntervalMs ? Math.round(data.settings.pollIntervalMs / 1000) : "—";
+      $("backupSummary").textContent = t("backupSummary").replace("{n}", String(data.probes.length)).replace("{a}", alertType).replace("{i}", String(interval));
+      $("backupImportBtn").disabled = false;
+    } catch (e) { $("backupHint").textContent = t("backupInvalid"); }
+  };
+  reader.onerror = () => { $("backupHint").textContent = t("backupInvalid"); };
+  reader.readAsText(f);
+});
+$("backupImportBtn").addEventListener("click", guardButton($("backupImportBtn"), async () => {
+  if (!pendingBackup) return;
+  $("backupHint").textContent = "";
+  try {
+    await api("/api/config/import", { method: "POST", body: JSON.stringify(pendingBackup) });
+    $("backupHint").textContent = t("backupImported");
+    pendingBackup = null; $("backupFileInput").value = ""; $("backupImportBtn").disabled = true; $("backupSummary").textContent = "";
+    await refresh();
+  } catch (err) { $("backupHint").textContent = err.message; }
+}));
 
 // Channel-details floating panel: one body-level panel reused for
 // every card, same pattern as the password/share/alert panels, so
@@ -1129,6 +1204,13 @@ function applyLang() {
   $("shareCopyMdBtn").textContent = t("shareCopyMd");
   $("shareCopyHtmlBtn").textContent = t("shareCopyHtml");
   $("shareNote").textContent = t("shareNote");
+  $("backupBtn").textContent = t("backup");
+  $("backupPanel").setAttribute("aria-label", t("backup"));
+  $("backupTitle").textContent = t("backup");
+  $("backupNote").textContent = t("backupNote");
+  $("backupExportBtn").textContent = t("backupExport");
+  $("backupFileLabel").textContent = t("backupFileLabel");
+  $("backupImportBtn").textContent = t("backupConfirm");
   $("bgPanel").setAttribute("aria-label", t("bgPanelLabel"));
   $("bgPanelTitle").textContent = t("bgPanelLabel");
   $("brightnessLabel").textContent = t("brightness");

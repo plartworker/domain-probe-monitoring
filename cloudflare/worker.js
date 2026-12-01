@@ -1312,6 +1312,70 @@ function normalizeDomain(raw) {
   return d;
 }
 
+// Config backup: one JSON file holding the probe list, alert
+// settings, poll interval, background and recent events, so a
+// database move or an accidental delete can be undone by importing
+// it again. The management password itself is never included, and
+// neither are the self-hosted default-background chunks (those are
+// deployment assets, re-seeded separately). Probes are backed up as
+// configuration only (domain + paused); live counters restart fresh
+// after a restore instead of resurrecting stale numbers.
+function buildConfigBackup(state) {
+  return {
+    version: 1,
+    app: "domain-probe-monitoring",
+    exportedAt: new Date().toISOString(),
+    probes: state.probes.map((p) => ({ domain: p.domain, paused: p.paused === true })),
+    alertSettings: state.alertSettings,
+    settings: { pollIntervalMs: state.pollIntervalMs },
+    background: state.background,
+    events: state.events,
+    countDate: state.countDate,
+  };
+}
+
+function validateConfigBackup(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Invalid backup file" };
+  if (body.version !== 1) return { error: "Unsupported backup version" };
+  if (!Array.isArray(body.probes)) return { error: "Backup has no probe list" };
+  const seen = new Set();
+  const probes = [];
+  let dropped = 0;
+  for (const raw of body.probes) {
+    const d = normalizeDomain(raw && raw.domain);
+    if (!d || seen.has(d)) { dropped++; continue; }
+    seen.add(d);
+    const p = newProbe(d);
+    p.paused = raw.paused === true;
+    probes.push(p);
+  }
+  if (!probes.length) return { error: "Backup has no valid probes" };
+  const data = { probes: probes.slice(0, MAX_PROBES), dropped };
+  if (body.alertSettings !== undefined) {
+    const s = normalizeAlertSettings(body.alertSettings);
+    if (body.alertSettings && typeof body.alertSettings === "object" && body.alertSettings.type && body.alertSettings.type !== "off" && s.type === "off") {
+      return { error: "Backup alert settings are incomplete (missing token/chat or URL)" };
+    }
+    data.alertSettings = s;
+  }
+  if (body.settings !== undefined && body.settings && typeof body.settings === "object") {
+    data.settings = { pollIntervalMs: clampIntervalMs(body.settings.pollIntervalMs) };
+  }
+  if (body.background !== undefined) {
+    const bg = normalizeBackground(body.background);
+    if (bg.imageUrl && bg.imageUrl.startsWith("data:")) {
+      const b64 = bg.imageUrl.split(",")[1] || "";
+      if (Math.floor((b64.length * 3) / 4) > MAX_IMAGE_BYTES) return { error: "Backup background image is larger than 10MB" };
+    }
+    data.background = bg;
+  }
+  if (Array.isArray(body.events)) {
+    data.events = body.events.filter((e) => e && typeof e === "object").slice(0, 50);
+  }
+  if (typeof body.countDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.countDate)) data.countDate = body.countDate;
+  return { data };
+}
+
 export default {
   async fetch(request, env) {
     try {
@@ -1392,6 +1456,37 @@ export default {
         const v = await verifyPassword(env, state, request, requestPassword(request));
         if (v.result === "locked") return lockedResponse(v.retryAfter);
         if (v.result !== "ok") return jsonResponse({ error: "Unauthorized: management password required" }, 401);
+      }
+
+      // Config backup: export needs the management password because
+      // the file contains alert secrets (bot token / webhook URL);
+      // import is a POST, so the mutation guard above already
+      // checked the password (with rate limiting).
+      if (pathname === "/api/config/export" && request.method === "GET") {
+        if (state.passwordSet) {
+          const v = await verifyPassword(env, state, request, requestPassword(request));
+          if (v.result === "locked") return lockedResponse(v.retryAfter);
+          if (v.result !== "ok") return jsonResponse({ error: "Unauthorized: management password required" }, 401);
+        }
+        return jsonResponse(buildConfigBackup(state));
+      }
+      if (pathname === "/api/config/import" && request.method === "POST") {
+        let body;
+        try {
+          body = await readJsonBody(request);
+        } catch {
+          return jsonResponse({ error: "Invalid JSON" }, 400);
+        }
+        const checked = validateConfigBackup(body);
+        if (checked.error) return jsonResponse({ error: checked.error }, 400);
+        const d = checked.data;
+        await saveProbes(env, d.probes);
+        if (d.alertSettings) await saveAlertSettings(env, d.alertSettings);
+        if (d.settings) await saveSettings(env, d.settings);
+        if (d.background) await dbPut(env, "background", JSON.stringify(d.background));
+        if (d.events) await saveEvents(env, d.events);
+        if (d.countDate) await dbPut(env, "count-date", d.countDate);
+        return jsonResponse({ ok: true, restored: { probes: d.probes.length, dropped: d.dropped, alerts: d.alertSettings ? d.alertSettings.type : "unchanged" } });
       }
 
       if (pathname === "/api/badge.svg" && request.method === "GET") {

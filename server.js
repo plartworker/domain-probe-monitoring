@@ -636,6 +636,59 @@ function normalizeDomain(raw) {
   return d;
 }
 
+// Config backup: same file format as the Worker version. This local
+// server has no management password and no alert settings, so export
+// omits alertSettings and import ignores them (and events/countDate)
+// when present in a Worker backup. Probes restore as configuration
+// only (domain + paused); live counters restart fresh.
+function buildConfigBackup() {
+  return {
+    version: 1,
+    app: "domain-probe-monitoring",
+    exportedAt: new Date().toISOString(),
+    probes: probes.map((p) => ({ domain: p.domain, paused: p.paused === true })),
+    settings: { pollIntervalMs },
+    background,
+  };
+}
+
+function validateConfigBackup(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Invalid backup file" };
+  if (body.version !== 1) return { error: "Unsupported backup version" };
+  if (!Array.isArray(body.probes)) return { error: "Backup has no probe list" };
+  const seen = new Set();
+  const list = [];
+  let dropped = 0;
+  for (const raw of body.probes) {
+    const d = normalizeDomain(raw && raw.domain);
+    if (!d || seen.has(d)) { dropped++; continue; }
+    seen.add(d);
+    const p = newProbe(d);
+    p.paused = raw.paused === true;
+    list.push(p);
+  }
+  if (!list.length) return { error: "Backup has no valid probes" };
+  const data = { probes: list.slice(0, MAX_PROBES), dropped };
+  if (body.settings !== undefined && body.settings && typeof body.settings === "object") {
+    data.settings = { pollIntervalMs: clampIntervalMs(body.settings.pollIntervalMs) };
+  }
+  if (body.background !== undefined) {
+    const raw = body.background;
+    const bg = {
+      imageUrl: raw && typeof raw.imageUrl === "string" ? raw.imageUrl : null,
+      sourceUrl: raw && typeof raw.sourceUrl === "string" ? raw.sourceUrl : null,
+      brightness: clampBrightness(raw && raw.brightness),
+      isCustom: !!(raw && raw.isCustom === true),
+    };
+    if (bg.imageUrl && bg.imageUrl.startsWith("data:")) {
+      const b64 = bg.imageUrl.split(",")[1] || "";
+      if (Math.floor((b64.length * 3) / 4) > MAX_IMAGE_BYTES) return { error: "Backup background image is larger than 10MB" };
+    }
+    data.background = bg;
+  }
+  return { data };
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
@@ -797,6 +850,30 @@ const server = http.createServer(async (req, res) => {
       background = { imageUrl: null, sourceUrl: null, brightness: 100, isCustom: false };
       persistBackground();
       sendJson(res, 200, { imageUrl: DEFAULT_BACKGROUND_URL, sourceUrl: null, brightness: 100, isCustom: false, defaultUrl: DEFAULT_BACKGROUND_URL });
+      return;
+    }
+
+    if (pathname === "/api/config/export" && req.method === "GET") {
+      sendJson(res, 200, buildConfigBackup());
+      return;
+    }
+
+    if (pathname === "/api/config/import" && req.method === "POST") {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req) || "{}");
+      } catch {
+        sendJson(res, 400, { error: "Invalid JSON" });
+        return;
+      }
+      const checked = validateConfigBackup(body);
+      if (checked.error) { sendJson(res, 400, { error: checked.error }); return; }
+      const d = checked.data;
+      probes = d.probes;
+      persistProbes();
+      if (d.settings) { pollIntervalMs = d.settings.pollIntervalMs; persistSettings(); }
+      if (d.background) { background = d.background; persistBackground(); }
+      sendJson(res, 200, { ok: true, restored: { probes: d.probes.length, dropped: d.dropped, alerts: "unchanged" } });
       return;
     }
 
