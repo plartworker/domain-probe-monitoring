@@ -1,6 +1,6 @@
 # Domain Probe Monitoring
 
-Domain Probe Monitoring monitors up to 20 domains server-side. It judges each domain in four layers — DNS (A, AAAA, CNAME via DoH), TCP connect to port 443 (or 80), TLS handshake, HTTP status (only 200/301/302 pass) — short-circuiting at the first failed stage, which the card names. Cards show status, availability, latency, and history. Backgrounds and responsive layouts are supported.
+Domain Probe Monitoring monitors up to 20 domains server-side. It judges each domain in four layers — DNS (A, AAAA, CNAME via DoH), TCP connect to port 443 (or 80), TLS handshake, HTTP status (only 200/301/302 pass; a 429 rate limit degrades instead of failing) — short-circuiting at the first failed stage, which the card names. Cards show status, availability, latency, and history. Backgrounds and responsive layouts are supported.
 
 ## Run
 
@@ -30,7 +30,7 @@ Each domain is judged in four layers, short-circuiting at the first failure, and
 1. **DNS**: record types A, AAAA, and CNAME are queried in parallel via DNS-over-HTTPS (Google, with Cloudflare as fallback). No answer in any of the three (NXDOMAIN, SERVFAIL, or no record) means offline at the DNS stage — a domain with only NS records fails here. If the DNS channels themselves fail, the probe is unknown (cannot confirm).
 2. **TCP**: a socket connects to a resolved IP on port 443 (falling back to 80). Refused or timed out means offline at the TCP stage.
 3. **TLS**: a TLS handshake on the open connection, verifying the certificate (expiry and SAN match; the Node version also attaches a CERT_EXPIRING tag when 30 or fewer days remain). A failed handshake, an expired certificate, or a SAN mismatch means offline at the TLS stage. The Worker runtime exposes no peer certificate, so there the TLS stage is proven by a successful HTTPS fetch after a proven TCP connect, and no certificate-expiry tag is available.
-4. **HTTP**: a GET request must complete with status 200 or an explicit 301/302; anything else (5xx, 403/404, timeout) means offline at the HTTP stage.
+4. **HTTP**: a GET request must complete with status 200 or an explicit 301/302; anything else (5xx, 403/404, timeout) means offline at the HTTP stage. A 429 (rate limited) is the exception: the server answered and is throttling this vantage point, so it degrades the probe instead of failing it.
 
 Latency over a stage's band (DNS 100/500ms, TCP 150/600ms, TLS 200/800ms, TTFB 400/1200ms) never marks a probe offline on its own: it degrades the status, and after 3 consecutive breaching rounds it alerts. Unknown means the probe could not be confirmed. Multi-node consensus (phase 2) gates outage alerts: with fresh node reports, an outage must win a majority vote over this Worker plus every reporting node ("unknown" abstains); a split vote marks the card 单节点异常， pauses the alert streaks, and fires no outage alert; a node silent for over 3 minutes stops voting and the Worker decides alone. Latency alerts stay Worker-only measurements.
 

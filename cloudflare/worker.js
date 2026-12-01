@@ -898,6 +898,16 @@ async function probeDomain(domain) {
   httpStatus = http.statusCode;
 
   // Stage 4: HTTP status allowlist (200 or explicit 301/302).
+  // 429 (rate limited) is not an outage: the server answered, it
+  // is throttling this vantage point (e.g. a shared egress IP).
+  // It degrades the probe instead of failing it, so a rate limit
+  // neither fires an outage alert nor pollutes availability.
+  if (http.statusCode === 429) {
+    status = "degraded";
+    reason = "HTTP status 429 rate limited";
+    failureStage = "HTTP";
+    return finish();
+  }
   if (!HTTP_ALLOWED_STATUSES.includes(http.statusCode)) {
     status = "offline";
     reason = "HTTP status " + http.statusCode + " not allowed";

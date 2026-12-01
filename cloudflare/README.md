@@ -1,6 +1,6 @@
 # Domain Probe Monitoring — Cloudflare Workers
 
-Domain Probe Monitoring monitors up to 20 domains server-side. It judges each domain in four layers — DNS (A, AAAA, CNAME via DoH), TCP connect to port 443 (or 80), TLS handshake, HTTP status (only 200/301/302 pass) — short-circuiting at the first failed stage, which the card names. Cards show status, availability, latency, and history. Backgrounds and responsive layouts are supported.
+Domain Probe Monitoring monitors up to 20 domains server-side. It judges each domain in four layers — DNS (A, AAAA, CNAME via DoH), TCP connect to port 443 (or 80), TLS handshake, HTTP status (only 200/301/302 pass; a 429 rate limit degrades instead of failing) — short-circuiting at the first failed stage, which the card names. Cards show status, availability, latency, and history. Backgrounds and responsive layouts are supported.
 
 This directory is the Cloudflare Workers deployment of the project. The Node.js version in the repository root (`server.js` + `index.html`) is unchanged; this Worker (`worker.js`) implements the same `/api/*` endpoints and the same probe judgement, with persistence in a Cloudflare D1 database instead of the Node version's `data/*.json` files. The frontend in `public/index.html` is a copy of the root `index.html` and calls the same relative `/api/*` routes.
 
