@@ -41,16 +41,54 @@ const ALERT_COOLDOWN_MS = 10 * 60 * 1000;
 // Worst latency band breached by one round's stage timings.
 // Exported (named) so the harness can unit-test the band logic;
 // the Worker runtime only uses the default export.
-export function stageLatencyLevel(timings) {
+// bands is the resolved per-probe band table (see
+// resolveLatencyBands); omitted means the global LATENCY_BANDS.
+export function stageLatencyLevel(timings, bands) {
   let level = "none";
+  const table = bands || LATENCY_BANDS;
   for (const key of ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"]) {
     const ms = timings && timings[key];
     if (typeof ms !== "number") continue;
-    const band = LATENCY_BANDS[key];
+    const band = table[key];
     if (ms > band[1]) return "critical";
     if (ms > band[0]) level = "warning";
   }
   return level;
+}
+
+// Per-domain latency bands: a probe may override any subset of the
+// four stages; stages it does not mention keep the global bounds.
+// Stored on the probe object (latencyBands), so it persists with the
+// probe list, travels through config export/import, and reaches
+// reporter nodes through GET /api/probes. null/undefined = no
+// overrides (global bounds); an empty object normalizes to null.
+// Returns undefined for malformed input (wrong shape, non-positive
+// or non-finite bounds, warning >= critical); callers that read
+// stored data sanitize undefined to null, callers that accept user
+// input reject it with 400.
+export function parseLatencyBands(raw) {
+  if (raw == null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out = {};
+  for (const key of ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"]) {
+    if (raw[key] === undefined) continue;
+    const pair = raw[key];
+    if (!Array.isArray(pair) || pair.length !== 2) return undefined;
+    const warn = Number(pair[0]);
+    const crit = Number(pair[1]);
+    if (!Number.isFinite(warn) || !Number.isFinite(crit) || warn <= 0 || warn >= crit) return undefined;
+    out[key] = [warn, crit];
+  }
+  return out;
+}
+
+// Effective band table for one probe: global bounds with the probe's
+// overrides applied. Exported for the harness and for reporter nodes
+// (server.js mirrors this function).
+export function resolveLatencyBands(probe) {
+  const overrides = probe && parseLatencyBands(probe.latencyBands);
+  if (!overrides || Object.keys(overrides).length === 0) return LATENCY_BANDS;
+  return { ...LATENCY_BANDS, ...overrides };
 }
 
 function newProbe(domain) {
@@ -95,6 +133,9 @@ function newProbe(domain) {
     authorityNode: null,
     authorityStaleMs: null,
     workerEvidence: null,
+    // Per-domain latency-band overrides (parseLatencyBands shape);
+    // null means the global LATENCY_BANDS apply to this probe.
+    latencyBands: null,
     history: [], // last 40 statuses, oldest first
     lastResult: null,
   };
@@ -117,7 +158,14 @@ function todayKey() {
 
 function normalizeProbes(raw) {
   if (!Array.isArray(raw) || raw.length === 0) return seedProbes();
-  const probes = raw.map((p) => ({ ...newProbe(p.domain), ...p, history: Array.isArray(p.history) ? p.history.slice(-40) : [] }));
+  const probes = raw.map((p) => {
+    const probe = { ...newProbe(p.domain), ...p, history: Array.isArray(p.history) ? p.history.slice(-40) : [] };
+    // Stored bands are never trusted blindly: malformed or empty
+    // overrides fall back to the global bounds.
+    const bands = parseLatencyBands(probe.latencyBands);
+    probe.latencyBands = bands && Object.keys(bands).length ? bands : null;
+    return probe;
+  });
   return probes.slice(0, MAX_PROBES);
 }
 
@@ -849,7 +897,9 @@ async function fetchScheme(scheme, domain) {
 // probe offline; latency over a band only degrades it (see
 // stageLatencyLevel). The Worker cannot read peer certificates, so
 // certDays stays null here; the Node version measures it for real.
-async function probeDomain(domain) {
+// bands is the probe's resolved band table; the latency level and the
+// online/degraded verdict are judged against it.
+async function probeDomain(domain, bands) {
   const started = Date.now();
   const dnsResults = {};
   await Promise.all(
@@ -903,7 +953,7 @@ async function probeDomain(domain) {
     stageTimings,
     certDays: null,
     certExpiring: false,
-    latencyLevel: stageLatencyLevel(stageTimings),
+    latencyLevel: stageLatencyLevel(stageTimings, bands),
     resolutionMethods: methods,
     resolvedIp: firstIp,
     targets: targets.slice(0, 8),
@@ -992,7 +1042,7 @@ async function probeDomain(domain) {
     return finish();
   }
 
-  const level = stageLatencyLevel(stageTimings);
+  const level = stageLatencyLevel(stageTimings, bands);
   status = level === "none" ? "online" : "degraded";
   const tcpLabel = tcp.available === false ? "TCP n/a" : "TCP " + (tcp.port || "?");
   reason = "Stages passed: DNS " + methods.join("/") + ", " + tcpLabel + ", " + (http.scheme === "https" ? "TLS" : "plain HTTP") + ", HTTP " + http.statusCode;
@@ -1087,7 +1137,7 @@ async function runProbeRound(state, domains) {
   const pairs = await Promise.all(targets.map(async (probe) => {
     const t0 = Date.now();
     try {
-      const result = await probeDomain(probe.domain);
+      const result = await probeDomain(probe.domain, resolveLatencyBands(probe));
       return { domain: probe.domain, result };
     } catch (err) {
       return { domain: probe.domain, result: {
@@ -1122,15 +1172,31 @@ async function runProbeRound(state, domains) {
 // (resolved address, methods, targets, channels) come from the
 // Worker's own probe of the same round — resolution is not the
 // verdict, and the evidence is labelled as such on the card.
-function verdictResult(domain, verdict, evidence) {
+function verdictResult(domain, verdict, evidence, bands) {
+  // The verdict decides the status — except for a latency-only
+  // verdict (online/degraded with no failed stage), where the
+  // timings are re-judged against this probe's own bands. That keeps
+  // one band table authoritative even when the reporting node still
+  // runs older code with the global bounds: a node that calls a slow
+  // probe degraded under the global bands must not override the
+  // probe's own looser bounds, and vice versa. Verdicts with a failed
+  // stage (including HTTP 429, failureStage "HTTP") keep the node's
+  // status verbatim.
+  const level = stageLatencyLevel(verdict.stageTimings, bands);
+  let status = verdict.status;
+  let reason = verdict.reason;
+  if ((status === "online" || status === "degraded") && !verdict.failureStage) {
+    status = level === "none" ? "online" : "degraded";
+    if (level === "none") reason = String(reason).replace(/, latency (warning|critical)$/, "");
+  }
   return {
     domain,
-    status: verdict.status,
-    reason: verdict.reason,
+    status,
+    reason,
     failureStage: verdict.failureStage,
     stageTimings: verdict.stageTimings || null,
     latencyMs: verdict.latencyMs,
-    latencyLevel: stageLatencyLevel(verdict.stageTimings),
+    latencyLevel: level,
     checkedAt: verdict.checkedAt,
     certDays: null,
     certExpiring: false,
@@ -1207,7 +1273,7 @@ function applyRoundResults(probes, pairs, nodeReports, authorityConfig) {
       continue;
     }
     if (resolution.source !== "worker") {
-      pair.result = verdictResult(domain, resolution.verdict, result);
+      pair.result = verdictResult(domain, resolution.verdict, result, resolveLatencyBands(probe));
       pair.workerResult = result;
       const ev = applyResult(probe, pair.result, null);
       probe.authority = resolution.source;
@@ -1469,6 +1535,7 @@ function publicProbe(p) {
     authorityNode: p.authorityNode || null,
     authorityStaleMs: p.authorityStaleMs != null ? p.authorityStaleMs : null,
     workerEvidence: p.workerEvidence || null,
+    latencyBands: p.latencyBands || null,
     failureStage: p.failureStage || null,
     stageTimings: p.stageTimings || null,
     certDays: p.certDays != null ? p.certDays : null,
@@ -1733,7 +1800,7 @@ function buildConfigBackup(state) {
     version: 1,
     app: "domain-probe-monitoring",
     exportedAt: new Date().toISOString(),
-    probes: state.probes.map((p) => ({ domain: p.domain, paused: p.paused === true })),
+    probes: state.probes.map((p) => ({ domain: p.domain, paused: p.paused === true, ...(p.latencyBands ? { latencyBands: p.latencyBands } : {}) })),
     alertSettings: state.alertSettings,
     settings: { pollIntervalMs: state.pollIntervalMs },
     background: state.background,
@@ -1756,6 +1823,11 @@ function validateConfigBackup(body) {
     seen.add(d);
     const p = newProbe(d);
     p.paused = raw.paused === true;
+    if (raw.latencyBands !== undefined) {
+      const bands = parseLatencyBands(raw.latencyBands);
+      if (bands === undefined) return { error: "Backup latency bands are invalid" };
+      if (bands && Object.keys(bands).length) p.latencyBands = bands;
+    }
     probes.push(p);
   }
   if (!probes.length) return { error: "Backup has no valid probes" };
@@ -2151,6 +2223,24 @@ export default {
           }
           for (const p of state.probes) if (!reordered.includes(p)) reordered.push(p);
           state.probes = reordered;
+          await saveProbes(env, state.probes);
+        }
+        return jsonResponse({ probes: publicProbes(state) });
+      }
+
+      if (pathname === "/api/probes/bands" && request.method === "POST") {
+        const body = await readJsonBody(request);
+        const d = normalizeDomain(body.domain);
+        const p = state.probes.find((x) => x.domain === d);
+        if (!p) return jsonResponse({ error: "Unknown domain" }, 404);
+        // latencyBands: null clears the overrides (global bounds
+        // apply again); an object sets per-stage overrides; anything
+        // else is a 400. A bare save with no latencyBands key leaves
+        // the probe untouched, so stray requests cannot wipe it.
+        if (body.latencyBands !== undefined) {
+          const parsed = parseLatencyBands(body.latencyBands);
+          if (parsed === undefined) return jsonResponse({ error: "Invalid latency bands: each stage needs [warning, critical] with 0 < warning < critical" }, 400);
+          p.latencyBands = parsed && Object.keys(parsed).length ? parsed : null;
           await saveProbes(env, state.probes);
         }
         return jsonResponse({ probes: publicProbes(state) });

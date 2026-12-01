@@ -42,16 +42,43 @@ const LATENCY_BANDS = {
   ttfbMs: [1500, 4000],
 };
 
-function stageLatencyLevel(timings) {
+function stageLatencyLevel(timings, bands) {
   let level = "none";
+  const table = bands || LATENCY_BANDS;
   for (const key of ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"]) {
     const ms = timings && timings[key];
     if (typeof ms !== "number") continue;
-    const band = LATENCY_BANDS[key];
+    const band = table[key];
     if (ms > band[1]) return "critical";
     if (ms > band[0]) level = "warning";
   }
   return level;
+}
+
+// Per-domain latency bands, kept identical to the Worker version:
+// a probe may override any subset of the four stages; the rest keep
+// the global bounds. null = no overrides. Returns undefined for
+// malformed input (see the Worker for the exact rules).
+function parseLatencyBands(raw) {
+  if (raw == null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out = {};
+  for (const key of ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"]) {
+    if (raw[key] === undefined) continue;
+    const pair = raw[key];
+    if (!Array.isArray(pair) || pair.length !== 2) return undefined;
+    const warn = Number(pair[0]);
+    const crit = Number(pair[1]);
+    if (!Number.isFinite(warn) || !Number.isFinite(crit) || warn <= 0 || warn >= crit) return undefined;
+    out[key] = [warn, crit];
+  }
+  return out;
+}
+
+function resolveLatencyBands(probe) {
+  const overrides = probe && parseLatencyBands(probe.latencyBands);
+  if (!overrides || Object.keys(overrides).length === 0) return LATENCY_BANDS;
+  return { ...LATENCY_BANDS, ...overrides };
 }
 
 function ensureDataDir() {
@@ -97,6 +124,8 @@ function newProbe(domain) {
     stageTimings: null,
     certDays: null,
     certExpiring: false,
+    // Per-domain latency-band overrides; null = global LATENCY_BANDS.
+    latencyBands: null,
     history: [], // last 40 statuses, oldest first
     lastResult: null,
   };
@@ -108,7 +137,12 @@ if (!Array.isArray(probes) || probes.length === 0) {
   saveJson(PROBES_FILE, probes);
 }
 // Normalise older / hand-edited files.
-probes = probes.map((p) => ({ ...newProbe(p.domain), ...p, history: Array.isArray(p.history) ? p.history.slice(-40) : [] }));
+probes = probes.map((p) => {
+  const probe = { ...newProbe(p.domain), ...p, history: Array.isArray(p.history) ? p.history.slice(-40) : [] };
+  const bands = parseLatencyBands(probe.latencyBands);
+  probe.latencyBands = bands && Object.keys(bands).length ? bands : null;
+  return probe;
+});
 if (probes.length > MAX_PROBES) probes = probes.slice(0, MAX_PROBES);
 
 let background = loadJson(BACKGROUND_FILE, null);
@@ -324,7 +358,8 @@ function httpOverSocket(socket, domain, timeoutMs) {
 // stage. Unlike the Worker, this version inspects the real TLS
 // certificate (expiry + SAN) and attaches CERT_EXPIRING when 30 or
 // fewer days remain, even when HTTP is healthy.
-async function probeDomain(domain) {
+// bands is the probe's resolved band table (resolveLatencyBands).
+async function probeDomain(domain, bands) {
   const started = Date.now();
   const dnsResults = {};
   await Promise.all(
@@ -381,7 +416,7 @@ async function probeDomain(domain) {
     stageTimings,
     certDays,
     certExpiring,
-    latencyLevel: stageLatencyLevel(stageTimings),
+    latencyLevel: stageLatencyLevel(stageTimings, bands),
     resolutionMethods: methods,
     resolvedIp: firstIp,
     targets: targets.slice(0, 8),
@@ -487,7 +522,7 @@ async function probeDomain(domain) {
     return finish();
   }
 
-  const level = stageLatencyLevel(stageTimings);
+  const level = stageLatencyLevel(stageTimings, bands);
   status = level === "none" && !certExpiring ? "online" : "degraded";
   reason = "Stages passed: DNS " + methods.join("/") + ", TCP " + (tcp.port || "?") + ", " + (httpScheme === "https" ? "TLS" : "plain HTTP") + ", HTTP " + http.statusCode;
   if (certExpiring) reason += ", CERT_EXPIRING";
@@ -611,7 +646,7 @@ async function runProbeRound(domains) {
     const t0 = Date.now();
     let result;
     try {
-      result = await probeDomain(probe.domain);
+      result = await probeDomain(probe.domain, resolveLatencyBands(probe));
     } catch (err) {
       result = {
         domain: probe.domain,
@@ -658,6 +693,7 @@ function publicProbe(p) {
     certDays: p.certDays != null ? p.certDays : null,
     certExpiring: p.certExpiring === true,
     latencyLevel: p.latencyLevel || "none",
+    latencyBands: p.latencyBands || null,
     history: p.history,
     lastResult: p.lastResult,
   };
@@ -745,7 +781,7 @@ function buildConfigBackup() {
     version: 1,
     app: "domain-probe-monitoring",
     exportedAt: new Date().toISOString(),
-    probes: probes.map((p) => ({ domain: p.domain, paused: p.paused === true })),
+    probes: probes.map((p) => ({ domain: p.domain, paused: p.paused === true, ...(p.latencyBands ? { latencyBands: p.latencyBands } : {}) })),
     settings: { pollIntervalMs },
     background,
   };
@@ -764,6 +800,11 @@ function validateConfigBackup(body) {
     seen.add(d);
     const p = newProbe(d);
     p.paused = raw.paused === true;
+    if (raw.latencyBands !== undefined) {
+      const bands = parseLatencyBands(raw.latencyBands);
+      if (bands === undefined) return { error: "Backup latency bands are invalid" };
+      if (bands && Object.keys(bands).length) p.latencyBands = bands;
+    }
     list.push(p);
   }
   if (!list.length) return { error: "Backup has no valid probes" };
@@ -833,6 +874,23 @@ const server = http.createServer(async (req, res) => {
       const d = normalizeDomain(body.domain);
       probes = probes.filter((p) => p.domain !== d);
       persistProbes();
+      sendJson(res, 200, { probes: probes.map(publicProbe) });
+      return;
+    }
+
+    // Per-domain latency bands (same rules as the Worker version;
+    // this server has no management password, so no auth gate).
+    if (pathname === "/api/probes/bands" && req.method === "POST") {
+      const body = JSON.parse(await readBody(req) || "{}");
+      const d = normalizeDomain(body.domain);
+      const p = probes.find((x) => x.domain === d);
+      if (!p) { sendJson(res, 404, { error: "Unknown domain" }); return; }
+      if (body.latencyBands !== undefined) {
+        const parsed = parseLatencyBands(body.latencyBands);
+        if (parsed === undefined) { sendJson(res, 400, { error: "Invalid latency bands: each stage needs [warning, critical] with 0 < warning < critical" }); return; }
+        p.latencyBands = parsed && Object.keys(parsed).length ? parsed : null;
+        persistProbes();
+      }
       sendJson(res, 200, { probes: probes.map(publicProbe) });
       return;
     }
@@ -1022,7 +1080,8 @@ async function syncProbesFromCentral(baseUrl) {
     const domain = normalizeDomain(p && p.domain);
     if (!domain) continue;
     const existing = probes.find((x) => x.domain === domain);
-    next.push({ ...(existing || newProbe(domain)), domain, paused: p.paused === true });
+    const bands = parseLatencyBands(p.latencyBands);
+    next.push({ ...(existing || newProbe(domain)), domain, paused: p.paused === true, latencyBands: bands && Object.keys(bands).length ? bands : null });
   }
   probes = next.slice(0, MAX_PROBES);
   persistProbes();

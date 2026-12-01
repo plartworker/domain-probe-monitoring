@@ -59,18 +59,18 @@ label { font-size: 1rem; }
 .add-row { display: flex; gap: 8px; }
 .add-row input { flex: 1; min-width: 0; }
 .bg-wrap { position: relative; }
-.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay, .stats-overlay, .nodes-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
-.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open, .stats-overlay.open, .nodes-overlay.open { display: block; }
-.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel, .stats-panel, .nodes-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
-.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3, .stats-panel h3, .nodes-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
+.bg-overlay, .pwd-overlay, .share-overlay, .alert-overlay, .channel-overlay, .backup-overlay, .stats-overlay, .nodes-overlay, .bands-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(15,23,42,.45); display: none; }
+.bg-overlay.open, .pwd-overlay.open, .share-overlay.open, .alert-overlay.open, .channel-overlay.open, .backup-overlay.open, .stats-overlay.open, .nodes-overlay.open, .bands-overlay.open { display: block; }
+.bg-panel, .pwd-panel, .share-panel, .alert-panel, .channel-panel, .backup-panel, .stats-panel, .nodes-panel, .bands-panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9999; width: min(420px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; padding: 16px; display: none; background: #fff; border: 1px solid #e5e7eb; border-radius: 20px; box-shadow: 0 24px 64px rgba(31,41,55,.35); color: #1f2937; }
+.bg-panel h3, .pwd-panel h3, .share-panel h3, .alert-panel h3, .channel-panel h3, .backup-panel h3, .stats-panel h3, .nodes-panel h3, .bands-panel h3 { margin: 0 0 12px; font-size: 1.143rem; color: #1f2937; }
 .backup-panel h3 { font-size: 1.375rem; font-weight: 800; }
-.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open, .stats-panel.open, .nodes-panel.open { display: block; }
+.bg-panel.open, .pwd-panel.open, .share-panel.open, .alert-panel.open, .channel-panel.open, .backup-panel.open, .stats-panel.open, .nodes-panel.open, .bands-panel.open { display: block; }
 .bg-panel .row, .pwd-panel .row, .share-panel .row, .alert-panel .row, .backup-panel .row, .stats-panel .row, .nodes-panel .row { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .pwd-panel .row input, .share-panel .row input, .alert-panel input, .backup-panel .row input { width: 100%; }
 .pwd-panel .row .btn-row, .share-panel .row .btn-row, .backup-panel .row .btn-row { display: flex; gap: 8px; }
-.pwd-head, .share-head, .alert-head, .channel-head, .backup-head, .stats-head, .nodes-head { display: flex; align-items: center; justify-content: space-between; }
+.pwd-head, .share-head, .alert-head, .channel-head, .backup-head, .stats-head, .nodes-head, .bands-head { display: flex; align-items: center; justify-content: space-between; }
 .pwd-head h3, .share-head h3, .alert-head h3, .backup-head h3 { margin: 0; }
-.pwd-close, .share-close, .alert-close, .channel-close, .backup-close, .stats-close, .nodes-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
+.pwd-close, .share-close, .alert-close, .channel-close, .backup-close, .stats-close, .nodes-close, .bands-close { border: none; background: none; font-size: 1.2rem; line-height: 1; cursor: pointer; color: #6b7280; padding: 4px 8px; }
 #shareBadgePreview { align-self: flex-start; }
 .bg-panel hr { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 12px; }
 .hint { font-size: 0.929rem; color: #6b7280; word-break: break-all; }
@@ -100,6 +100,7 @@ label { font-size: 1rem; }
 .badge.offline { background: rgba(254,226,226,.92); color: #991b1b; }
 .badge.unknown { background: rgba(229,231,235,.92); color: #374151; }
 .badge.divergent { background: rgba(254,243,199,.92); color: #92400e; outline: 1px dashed #d97706; }
+.badge.bands { background: rgba(239,246,255,.92); color: #1d4ed8; outline: 1px solid #bfdbfe; }
 .method { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 0.857rem; background: rgba(236,253,245,.9); color: #065f46; border: 1px solid rgba(167,243,208,.9); margin: 2px 4px 2px 0; }
 .meta { font-size: 1rem; color: #4b5563; line-height: 1.7; }
 .history { display: flex; gap: 3px; margin-top: 6px; flex-wrap: wrap; }
@@ -122,6 +123,12 @@ label { font-size: 1rem; }
 #statsChart { margin-bottom: 8px; }
 #statsChart svg { width: 100%; height: auto; display: block; }
 .nodes-panel { width: min(480px, calc(100vw - 2rem)); }
+.bands-panel { width: min(460px, calc(100vw - 2rem)); }
+.bands-head h3 { margin: 0; }
+.bands-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
+.bands-stage { width: 52px; font-weight: 700; }
+.bands-row label { color: #4b5563; font-size: 0.929rem; }
+.bands-row input { width: 84px; }
 .nodes-head h3 { margin: 0; }
 .node-line { color: #6b7280; font-size: 0.929rem; margin-top: 4px; word-break: break-all; }
 .node-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
@@ -366,6 +373,16 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
   <span class="hint" id="statsHint"></span>
   <div class="row"><button id="statsPanelCloseBtn" type="button">关闭</button></div>
 </div>
+<div class="bands-overlay" id="bandsOverlay"></div>
+<div class="bands-panel" id="bandsPanel" role="dialog" aria-label="延迟阈值">
+  <div class="bands-head"><h3 id="bandsPanelTitle">延迟阈值</h3><button class="bands-close" id="bandsCloseBtn" type="button" aria-label="关闭">×</button></div>
+  <div class="hint" id="bandsHint"></div>
+  <div class="bands-row"><span class="bands-stage">DNS</span><label><span id="bandsWarnLabel-dnsMs">警告</span> <input type="text" id="bandsWarn-dnsMs" inputmode="decimal" autocomplete="off"> ms</label><label><span id="bandsCritLabel-dnsMs">严重</span> <input type="text" id="bandsCrit-dnsMs" inputmode="decimal" autocomplete="off"> ms</label></div>
+  <div class="bands-row"><span class="bands-stage">TCP</span><label><span id="bandsWarnLabel-tcpMs">警告</span> <input type="text" id="bandsWarn-tcpMs" inputmode="decimal" autocomplete="off"> ms</label><label><span id="bandsCritLabel-tcpMs">严重</span> <input type="text" id="bandsCrit-tcpMs" inputmode="decimal" autocomplete="off"> ms</label></div>
+  <div class="bands-row"><span class="bands-stage">TLS</span><label><span id="bandsWarnLabel-tlsMs">警告</span> <input type="text" id="bandsWarn-tlsMs" inputmode="decimal" autocomplete="off"> ms</label><label><span id="bandsCritLabel-tlsMs">严重</span> <input type="text" id="bandsCrit-tlsMs" inputmode="decimal" autocomplete="off"> ms</label></div>
+  <div class="bands-row"><span class="bands-stage">TTFB</span><label><span id="bandsWarnLabel-ttfbMs">警告</span> <input type="text" id="bandsWarn-ttfbMs" inputmode="decimal" autocomplete="off"> ms</label><label><span id="bandsCritLabel-ttfbMs">严重</span> <input type="text" id="bandsCrit-ttfbMs" inputmode="decimal" autocomplete="off"> ms</label></div>
+  <div class="row"><button type="button" class="primary" id="bandsSaveBtn">保存</button><button type="button" id="bandsClearBtn">恢复全局默认</button><button type="button" id="bandsPanelCloseBtn">关闭</button><span class="hint" id="bandsStatusHint"></span></div>
+</div>
 <div class="nodes-overlay" id="nodesOverlay"></div>
 <div class="nodes-panel" id="nodesPanel" role="dialog" aria-label="节点">
   <div class="nodes-head"><h3 id="nodesPanelTitle">节点</h3><button class="nodes-close" id="nodesCloseBtn" type="button" aria-label="关闭">×</button></div>
@@ -450,6 +467,9 @@ const I18N = {
     nodesLastReport: "最后上报", nodesJustNow: "刚刚", nodesAgo: "{n} 分钟前", nodesStale: "失联",
     nodesRemove: "删除", nodesConfirmRemove: "删除节点 ", nodesLine: "节点", nodesProbes: "{n} 个探针", divergent: "单节点异常",
     authorityBy: "以 {node} 为准", authorityStale: "权威节点失联 {d}", workerEvidence: "本机旁证", staleMin: "{n} 分钟", staleSec: "{n} 秒",
+    bandsTitle: "延迟阈值", bandsNote: "只填想改的分段，留空的分段用全局默认。警告/严重是毫秒：超过警告降级、超过严重记严重。保存后下一轮巡检生效。",
+    bandsWarn: "警告", bandsCrit: "严重", bandsSave: "保存", bandsClear: "恢复全局默认", bandsSaved: "已保存",
+    bandsInvalid: "阈值无效：每段要么都留空，要么警告和严重都填数字，且 0 < 警告 < 严重。", bandsCustom: "自定义阈值",
     confirmDelete: "删除 ", couldNotAdd: "无法添加：", imageTooBig: "图片超过 10MB",
     bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景",
     checkAllNow: "立即巡检", addProbe: "添加探针", pollInterval: "巡检间隔",
@@ -498,6 +518,9 @@ const I18N = {
     nodesLastReport: "Last report", nodesJustNow: "just now", nodesAgo: "{n}m ago", nodesStale: "unreachable",
     nodesRemove: "Remove", nodesConfirmRemove: "Remove node ", nodesLine: "Nodes", nodesProbes: "{n} probes", divergent: "Single-node anomaly",
     authorityBy: "Judged by {node}", authorityStale: "Authority node unreachable for {d}", workerEvidence: "Local evidence", staleMin: "{n} min", staleSec: "{n} sec",
+    bandsTitle: "Latency thresholds", bandsNote: "Fill in only the stages to override; blank stages keep the global bounds. Warning/critical are milliseconds: over warning degrades, over critical counts as critical. Applies from the next round.",
+    bandsWarn: "Warning", bandsCrit: "Critical", bandsSave: "Save", bandsClear: "Use global defaults", bandsSaved: "Saved",
+    bandsInvalid: "Invalid thresholds: each stage must be blank or have numbers with 0 < warning < critical.", bandsCustom: "Custom thresholds",
     confirmDelete: "Delete ", couldNotAdd: "Could not add: ", imageTooBig: "Image is larger than 10MB",
     bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background",
     checkAllNow: "Check all now", addProbe: "Add probe", pollInterval: "Poll interval",
@@ -868,6 +891,68 @@ $("statsCloseBtn").addEventListener("click", closeStatsPanel);
 $("statsPanelCloseBtn").addEventListener("click", closeStatsPanel);
 $("statsOverlay").addEventListener("click", closeStatsPanel);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeStatsPanel(); });
+
+// Per-domain latency thresholds: the panel edits one probe's
+// latencyBands overrides (blank = global bound for that stage).
+// GLOBAL_BANDS mirrors the server's LATENCY_BANDS and is only used
+// for the input placeholders; the server is the source of truth.
+const GLOBAL_BANDS = { dnsMs: [200, 800], tcpMs: [300, 900], tlsMs: [400, 1200], ttfbMs: [1500, 4000] };
+const BAND_STAGES = ["dnsMs", "tcpMs", "tlsMs", "ttfbMs"];
+let bandsPanelDomain = null;
+function openBandsPanel(domain) {
+  bandsPanelDomain = domain;
+  const p = probes.find((x) => x.domain === domain);
+  const cur = (p && p.latencyBands) || {};
+  for (const key of BAND_STAGES) {
+    const w = $("bandsWarn-" + key), c = $("bandsCrit-" + key);
+    w.value = cur[key] ? String(cur[key][0]) : "";
+    c.value = cur[key] ? String(cur[key][1]) : "";
+    w.placeholder = String(GLOBAL_BANDS[key][0]);
+    c.placeholder = String(GLOBAL_BANDS[key][1]);
+  }
+  $("bandsPanelTitle").textContent = t("bandsTitle") + " - " + domain;
+  $("bandsHint").textContent = t("bandsNote");
+  $("bandsStatusHint").textContent = "";
+  $("bandsPanel").classList.add("open"); $("bandsOverlay").classList.add("open");
+}
+function closeBandsPanel() { bandsPanelDomain = null; $("bandsPanel").classList.remove("open"); $("bandsOverlay").classList.remove("open"); }
+function readBandsForm() {
+  const out = {};
+  for (const key of BAND_STAGES) {
+    const w = $("bandsWarn-" + key).value.trim(), c = $("bandsCrit-" + key).value.trim();
+    if (!w && !c) continue;
+    if (!w || !c) return { error: t("bandsInvalid") };
+    const wn = Number(w), cn = Number(c);
+    if (!Number.isFinite(wn) || !Number.isFinite(cn) || wn <= 0 || wn >= cn) return { error: t("bandsInvalid") };
+    out[key] = [wn, cn];
+  }
+  return { bands: out };
+}
+$("bandsCloseBtn").addEventListener("click", closeBandsPanel);
+$("bandsPanelCloseBtn").addEventListener("click", closeBandsPanel);
+$("bandsOverlay").addEventListener("click", closeBandsPanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBandsPanel(); });
+$("bandsSaveBtn").addEventListener("click", guardButton($("bandsSaveBtn"), async () => {
+  if (!bandsPanelDomain) return;
+  const hint = $("bandsStatusHint"); hint.textContent = "";
+  const parsed = readBandsForm();
+  if (parsed.error) { hint.textContent = parsed.error; return; }
+  try {
+    await api("/api/probes/bands", { method: "POST", body: JSON.stringify({ domain: bandsPanelDomain, latencyBands: parsed.bands }) });
+    await refresh();
+    closeBandsPanel();
+  } catch (err) { hint.textContent = err.message; }
+}));
+$("bandsClearBtn").addEventListener("click", guardButton($("bandsClearBtn"), async () => {
+  if (!bandsPanelDomain) return;
+  const hint = $("bandsStatusHint"); hint.textContent = "";
+  try {
+    await api("/api/probes/bands", { method: "POST", body: JSON.stringify({ domain: bandsPanelDomain, latencyBands: null }) });
+    await refresh();
+    openBandsPanel(bandsPanelDomain);
+    $("bandsStatusHint").textContent = t("bandsSaved");
+  } catch (err) { hint.textContent = err.message; }
+}));
 function setStatsRange(days) {
   statsDays = days;
   $("stats7Btn").classList.toggle("primary", days === 7);
@@ -1082,6 +1167,7 @@ function render() {
       '<span class="dot ' + statusDot(p.status) + '"></span><h2>' + esc(p.domain) + "</h2>" +
       '<span class="badge ' + esc(p.status) + '">' + statusLabel(p.status) + (p.paused ? " (" + t("paused") + ")" : "") + '</span>' +
       (p.divergent ? '<span class="badge divergent">' + esc(t("divergent")) + "</span>" : "") +
+      (p.latencyBands ? '<span class="badge bands">' + esc(t("bandsCustom")) + "</span>" : "") +
       '<span class="round-info">' + esc(roundInfo) + "</span></div>" +
       '<div class="reason">' + lines.reason + "</div>" +
       (lines.stage ? '<div class="stage-line">' + esc(lines.stage) + "</div>" : "") +
@@ -1096,6 +1182,7 @@ function render() {
       '<button type="button" class="primary" data-act="check">' + t("checkNow") + '</button>' +
       '<button type="button" data-act="details">' + t("channelDetails") + '</button>' +
       '<button type="button" data-act="stats">' + t("stats") + '</button>' +
+      '<button type="button" data-act="bands">' + t("bandsTitle") + '</button>' +
       '<button type="button" data-act="pause">' + (p.paused ? t("resume") : t("pause")) + "</button>" +
       '<button type="button" class="danger" data-act="delete">' + t("del") + '</button>' +
       "</div>";
@@ -1109,6 +1196,7 @@ function render() {
     checkBtn.addEventListener("click", guardButton(checkBtn, () => checkOne(p.domain)));
     card.querySelector('[data-act="details"]').addEventListener("click", () => openChannelPanel(p.domain, channelText));
     card.querySelector('[data-act="stats"]').addEventListener("click", () => openStatsPanel(p.domain));
+    card.querySelector('[data-act="bands"]').addEventListener("click", () => openBandsPanel(p.domain));
     pauseBtn.addEventListener("click", guardButton(pauseBtn, () => togglePause(p.domain, !p.paused)));
     deleteBtn.addEventListener("click", guardButton(deleteBtn, async () => { if (confirm(t("confirmDelete") + p.domain + "?")) { await api("/api/probes/remove", { method: "POST", body: JSON.stringify({ domain: p.domain }) }); await refresh(); } }));
     grid.appendChild(card);
@@ -1502,6 +1590,12 @@ function applyLang() {
   $("channelPanel").setAttribute("aria-label", t("channelDetails"));
   if (channelPanelDomain) $("channelPanelTitle").textContent = t("channelDetails") + " - " + channelPanelDomain;
   $("channelPanelCloseBtn").textContent = t("close");
+  $("bandsPanel").setAttribute("aria-label", t("bandsTitle"));
+  $("bandsSaveBtn").textContent = t("bandsSave");
+  $("bandsClearBtn").textContent = t("bandsClear");
+  $("bandsPanelCloseBtn").textContent = t("close");
+  for (const key of BAND_STAGES) { $("bandsWarnLabel-" + key).textContent = t("bandsWarn"); $("bandsCritLabel-" + key).textContent = t("bandsCrit"); }
+  if (bandsPanelDomain) { $("bandsPanelTitle").textContent = t("bandsTitle") + " - " + bandsPanelDomain; $("bandsHint").textContent = t("bandsNote"); }
   $("eventsTitle").textContent = t("events");
   const empty = $("eventList").querySelector("[data-empty]"); if (empty) empty.textContent = t("noEvents");
   $("footerText").textContent = t("footer");
