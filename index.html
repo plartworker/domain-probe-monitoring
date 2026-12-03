@@ -699,8 +699,8 @@ function cardLines(p) {
     const targets = r.targets || [];
     const names = methods.map((m) => esc(m) + " " + t("record")).join(" / ");
     let resolved = "";
-    if (targets.length > 1) resolved = t("resolvedTo") + " " + esc(targets[0]) + " " + t("etcAddresses").replace("{n}", String(targets.length));
-    else if (targets.length === 1) resolved = t("resolvedTo") + " " + esc(targets[0]);
+    if (targets.length > 1) resolved = t("resolvedTo") + " " + esc(displayIp(targets[0])) + " " + t("etcAddresses").replace("{n}", String(targets.length));
+    else if (targets.length === 1) resolved = t("resolvedTo") + " " + esc(displayIp(targets[0]));
     reason = esc(t("stagesPassed")) + "（" + names + "）：" + resolved;
   } else {
     reason = esc(translateReason(r.reason || ""));
@@ -708,7 +708,7 @@ function cardLines(p) {
   let ipLine = "";
   const info = dnsIpInfo(p);
   if (info.ips.length) {
-    const shown = info.ips.slice(0, 3).join(", ");
+    const shown = info.ips.slice(0, 3).map(displayIp).join(", ");
     const extra = info.ips.length > 3 ? " " + t("etcAddresses").replace("{n}", String(info.ips.length)) : "";
     ipLine = esc(t("resolvedIp")) + ": " + esc(shown) + esc(extra) + (info.ttl !== null ? " · " + t("ttlLabel") + " " + info.ttl + "s" : "");
   }
@@ -716,8 +716,28 @@ function cardLines(p) {
   return { reason, ipLine, methods: methodsHtml, stage: stageLine(p) };
 }
 
+// Deep-copy a channels object, masking every IP-looking string through
+// displayIp() (CNAME hostnames and other text pass through unchanged).
+function maskDeep(v) {
+  if (typeof v === "string") return displayIp(v);
+  if (Array.isArray(v)) return v.map(maskDeep);
+  if (v && typeof v === "object") { const o = {}; for (const k of Object.keys(v)) o[k] = maskDeep(v[k]); return o; }
+  return v;
+}
+function channelTextFor(p) {
+  const channels = p.lastResult ? JSON.stringify(maskDeep(p.lastResult.channels), null, 2) : "No probe yet.";
+  return (p.workerEvidence && p.authorityNode)
+    ? t("authorityBy").replace("{node}", p.authorityNode) + "\n" + t("workerEvidence") + ":\n" + JSON.stringify(maskDeep(p.workerEvidence.channels), null, 2)
+    : channels;
+}
+function refreshChannelPanel() {
+  if (!channelPanelDomain) return;
+  const p = probes.find((x) => x.domain === channelPanelDomain);
+  if (p) $("channelPanelBody").textContent = channelTextFor(p);
+}
+
 const AUTH_KEY = "probe-admin-password";
-const authState = { passwordSet: false, authed: false };
+const authState = { passwordSet: false, authed: false, loaded: false };
 function storedPassword() { try { return sessionStorage.getItem(AUTH_KEY) || ""; } catch (e) { return ""; } }
 async function api(path, opts) {
   const method = (opts && opts.method) || "GET";
@@ -781,7 +801,7 @@ function openPwdPanel() {
   const first = $("pwdPanel").querySelector("input");
   if (first) first.focus();
 }
-function closePwdPanel() { $("pwdPanel").classList.remove("open"); $("pwdOverlay").classList.remove("open"); $("pwdBtn").setAttribute("aria-expanded", "false"); }
+function closePwdPanel() { pendingIpReveal = false; $("pwdPanel").classList.remove("open"); $("pwdOverlay").classList.remove("open"); $("pwdBtn").setAttribute("aria-expanded", "false"); }
 
 async function loadAuthStatus() {
   try {
@@ -789,7 +809,8 @@ async function loadAuthStatus() {
     authState.passwordSet = !!s.passwordSet;
     authState.authed = !!s.authed;
   } catch (e) { authState.passwordSet = false; authState.authed = false; }
-  renderPwdPanel();
+  authState.loaded = true;
+  renderPwdPanel(); refreshIpDisplays();
 }
 
 $("pwdBtn").addEventListener("click", (e) => { e.stopPropagation(); $("pwdPanel").classList.contains("open") ? closePwdPanel() : openPwdPanel(); });
@@ -802,13 +823,15 @@ $("pwdUnlockBtn").addEventListener("click", guardButton($("pwdUnlockBtn"), async
   try {
     await api("/api/auth/login", { method: "POST", body: JSON.stringify({ password: pw }) });
     try { sessionStorage.setItem(AUTH_KEY, pw); } catch (e) {}
-    authState.authed = true; $("pwdPassword").value = ""; renderPwdPanel(); closePwdPanel();
+    authState.authed = true; $("pwdPassword").value = ""; renderPwdPanel(); completePendingIpReveal(); refreshIpDisplays(); closePwdPanel();
   } catch (err) { $("pwdHint").textContent = err.status === 429 ? err.message : t("authWrong"); }
 }));
 $("pwdPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pwdUnlockBtn").click(); });
 $("pwdLockBtn").addEventListener("click", () => {
   try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
   authState.authed = false; renderPwdPanel();
+  if (showFullIp) { showFullIp = false; persistIpPref(); }
+  refreshIpDisplays();
 });
 $("pwdSetupBtn").addEventListener("click", guardButton($("pwdSetupBtn"), async () => {
   const a = $("pwdNewPassword").value, b = $("pwdConfirmPassword").value;
@@ -818,7 +841,7 @@ $("pwdSetupBtn").addEventListener("click", guardButton($("pwdSetupBtn"), async (
   try {
     await api("/api/auth/password", { method: "POST", body: JSON.stringify({ newPassword: a }) });
     try { sessionStorage.setItem(AUTH_KEY, a); } catch (e) {}
-    authState.passwordSet = true; authState.authed = true; renderPwdPanel(); closePwdPanel();
+    authState.passwordSet = true; authState.authed = true; renderPwdPanel(); completePendingIpReveal(); refreshIpDisplays(); closePwdPanel();
   } catch (err) { hint.textContent = err.message; }
 }));
 $("pwdChangeBtn").addEventListener("click", () => { const row = $("pwdChangeRow"); row.style.display = row.style.display === "none" ? "flex" : "none"; });
@@ -1252,26 +1275,42 @@ async function fetchNodes(force) {
     return true;
   } catch (e) { /* viewing stays up even if the nodes read fails */ return false; }
 }
-// Eye toggle for node IPs: masked by default; the choice persists per
-// browser (localStorage "probe-show-ip"). displayIp() is the single
-// place both the stat card and the Nodes panel read the IP through.
+// Eye toggle for node IPs: masked by default; revealing the full IP
+// requires the management password when one is set (verified once per
+// tab, like other unlocks). The choice persists per browser
+// (localStorage "probe-show-ip") but only takes effect while the tab
+// is unlocked. displayIp() is the single place every IP display reads
+// through: stat card, Nodes panel, resolved-IP lines, channel details.
 let showFullIp = false;
 try { showFullIp = localStorage.getItem("probe-show-ip") === "1"; } catch (e) { /* private mode: stay masked */ }
+let pendingIpReveal = false;
 const EYE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
-function displayIp(ip) { return showFullIp ? ip : maskIp(ip); }
+function ipsRevealed() { return showFullIp && (!authState.passwordSet || authState.authed); }
+function displayIp(ip) { return ipsRevealed() ? ip : maskIp(ip); }
+function persistIpPref() { try { localStorage.setItem("probe-show-ip", showFullIp ? "1" : "0"); } catch (e) { /* private mode */ } }
+function refreshIpDisplays() {
+  renderIpEyeBtn(); renderNodeStat();
+  if ($("nodesPanel").classList.contains("open")) renderNodesPanel();
+  refreshChannelPanel();
+}
+function completePendingIpReveal() {
+  if (!pendingIpReveal) return;
+  pendingIpReveal = false; showFullIp = true; persistIpPref();
+}
 function renderIpEyeBtn() {
   const btn = $("ipEyeBtn");
-  btn.innerHTML = showFullIp ? EYE_OFF_SVG : EYE_SVG;
-  const label = t(showFullIp ? "hideIp" : "showIp");
+  btn.innerHTML = ipsRevealed() ? EYE_OFF_SVG : EYE_SVG;
+  const label = t(ipsRevealed() ? "hideIp" : "showIp");
   btn.setAttribute("aria-label", label);
   btn.title = label;
 }
-$("ipEyeBtn").addEventListener("click", (e) => {
+$("ipEyeBtn").addEventListener("click", async (e) => {
   e.stopPropagation();
-  showFullIp = !showFullIp;
-  try { localStorage.setItem("probe-show-ip", showFullIp ? "1" : "0"); } catch (err) { /* private mode */ }
-  renderIpEyeBtn(); renderNodeStat(); renderNodesPanel();
+  if (ipsRevealed()) { showFullIp = false; persistIpPref(); refreshIpDisplays(); return; }
+  if (!authState.loaded) { try { await loadAuthStatus(); } catch (err) { /* stay masked on failure */ } }
+  if (!authState.passwordSet || authState.authed) { showFullIp = true; persistIpPref(); refreshIpDisplays(); return; }
+  pendingIpReveal = true; openPwdPanel();
 });
 renderIpEyeBtn();
 function renderNodeStat() {
@@ -1395,13 +1434,7 @@ function render() {
     const canDown = di < displayProbes.length - 1 && statusRank(displayProbes[di + 1].status) === statusRank(p.status);
     const lines = cardLines(p);
     const hist = (p.history || []).map((s) => '<span class="' + esc(s) + '" title="' + esc(s) + '"></span>').join("");
-    const channels = p.lastResult ? JSON.stringify(p.lastResult.channels, null, 2) : "No probe yet.";
-    // Authority-judged cards: the channel detail is the local
-    // evidence (the verdict itself carries no channel breakdown),
-    // labelled with its source.
-    const channelText = (p.workerEvidence && p.authorityNode)
-      ? t("authorityBy").replace("{node}", p.authorityNode) + "\n" + t("workerEvidence") + ":\n" + JSON.stringify(p.workerEvidence.channels, null, 2)
-      : channels;
+    const channelText = channelTextFor(p);
     const roundInfo = p.lastCheckAt ? fmtTime(p.lastCheckAt) + " · " + t("thisRound") + " " + (p.recentLatencyMs == null ? "—" : p.recentLatencyMs + " ms") : "—";
     const nLine = nodeLineFor(p);
     card.innerHTML =
