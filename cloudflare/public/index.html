@@ -1213,17 +1213,21 @@ function statsSvg(series) {
 // would only burn D1 reads). Each card shows one line per reporting
 // node; with no nodes the line is hidden entirely. Phase 1 changes
 // no alert logic: the line is display-only.
+// The nodes fetch never blocks the probes render: refresh() starts
+// it in parallel and re-renders only if it actually updated the
+// reports, and the panel paints cached data first, then refreshes.
 let nodeReports = [];
 let lastNodesFetch = 0;
 async function fetchNodes(force) {
   const now = Date.now();
-  if (!force && now - lastNodesFetch < 30000) return;
+  if (!force && now - lastNodesFetch < 30000) return false;
   lastNodesFetch = now;
   try {
     const d = await api("/api/nodes");
     nodeReports = Array.isArray(d.nodes) ? d.nodes : [];
     renderNodeStat();
-  } catch (e) { /* viewing stays up even if the nodes read fails */ }
+    return true;
+  } catch (e) { /* viewing stays up even if the nodes read fails */ return false; }
 }
 function renderNodeStat() {
   $("statNodes").textContent = nodeReports.length;
@@ -1281,6 +1285,7 @@ function renderNodesPanel() {
 async function openNodesPanel() {
   $("nodesPanel").classList.add("open"); $("nodesOverlay").classList.add("open");
   $("nodesBtn").setAttribute("aria-expanded", "true");
+  renderNodesPanel();
   await fetchNodes(true); renderNodesPanel();
 }
 function closeNodesPanel() { $("nodesPanel").classList.remove("open"); $("nodesOverlay").classList.remove("open"); $("nodesBtn").setAttribute("aria-expanded", "false"); }
@@ -1499,6 +1504,7 @@ function recordEvents(list) {
 let refreshSeq = 0;
 async function refresh() {
   const seq = ++refreshSeq;
+  const nodesPromise = fetchNodes(false);
   const data = await api("/api/probes");
   // Only the newest refresh may update the page: a slow response
   // must never overwrite fresher data that arrived first.
@@ -1530,8 +1536,10 @@ async function refresh() {
     const times = data.probes.map((p) => p.lastCheckAt ? new Date(p.lastCheckAt).getTime() : 0).filter(Boolean);
     if (times.length) lastRoundAt = new Date(Math.max.apply(null, times));
   }
-  await fetchNodes(false);
   render(); recordEvents([...(data.events || []), ...events]);
+  // If the parallel nodes fetch updated the reports after the
+  // probes render, paint the node lines with the fresh data.
+  if (await nodesPromise) render();
 }
 
 async function checkOne(domain) { const d = await api("/api/probes/check", { method: "POST", timeoutMs: 30000, body: JSON.stringify({ domain }) }); recordEvents(d.events || []); await refresh(); }
