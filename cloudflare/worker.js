@@ -330,6 +330,50 @@ function clientIp(request) {
   return "unknown";
 }
 
+// GET rate limit: per-IP fixed window, counted in isolate memory.
+// 120 requests per minute per IP is far above page polling (about 4
+// requests a minute per open tab) and far below a hammering loop, and
+// a rejected request never touches D1, so the limiter itself cannot
+// burn the D1 write budget. It is deliberately isolate-local: unlike
+// the password limiter above, a D1-backed counter would spend one
+// write per request and turn an abusive reader into a write-quota
+// outage for everyone. Requests without an identifiable IP
+// ("unknown": local dev, the test harness) are not limited —
+// Cloudflare always sets CF-Connecting-IP in production, so a real
+// client cannot reach this path. POSTs are not limited here: they are
+// password-gated (with their own guess limiter) or, for the node
+// report endpoint, token-authed. The public /status page and badge
+// are not limited either: the badge is fetched through shared
+// proxies (e.g. GitHub Camo), so per-IP limiting would break it for
+// everyone behind one.
+const RATE_LIMIT_MAX = 120;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const rateLimitBuckets = new Map();
+function checkRateLimit(request) {
+  const ip = clientIp(request);
+  if (ip === "unknown") return null;
+  const now = Date.now();
+  let bucket = rateLimitBuckets.get(ip);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS };
+    rateLimitBuckets.set(ip, bucket);
+    if (rateLimitBuckets.size > 5000) {
+      for (const [key, b] of rateLimitBuckets) if (now >= b.resetAt) rateLimitBuckets.delete(key);
+    }
+    return null;
+  }
+  if (bucket.count < RATE_LIMIT_MAX) {
+    bucket.count++;
+    return null;
+  }
+  return Math.ceil((bucket.resetAt - now) / 1000);
+}
+// Test hook: the harness shares one isolate, so its requests would
+// otherwise all land in one window. Production code never calls it.
+export function __resetRateLimiter() {
+  rateLimitBuckets.clear();
+}
+
 async function getAuthFailures(env, ip) {
   try {
     const row = await env.PROBE_DB.prepare("SELECT value FROM kv_store WHERE key = ?1").bind("auth-fail:" + ip).first();
@@ -2035,6 +2079,13 @@ export default {
           return await env.ASSETS.fetch(request);
         }
         return jsonResponse({ error: "Not found" }, 404);
+      }
+
+      // GET rate limit, checked before any D1 read so a rejected
+      // request costs nothing. See checkRateLimit for the design.
+      if (request.method === "GET") {
+        const retryAfter = checkRateLimit(request);
+        if (retryAfter !== null) return jsonResponse({ error: "Too many requests, try again later" }, 429, { "Retry-After": String(retryAfter) });
       }
 
       if (!env.PROBE_DB) {
