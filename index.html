@@ -830,7 +830,7 @@ $("pwdPassword").addEventListener("keydown", (e) => { if (e.key === "Enter") $("
 $("pwdLockBtn").addEventListener("click", () => {
   try { sessionStorage.removeItem(AUTH_KEY); } catch (e) {}
   authState.authed = false; renderPwdPanel();
-  if (showFullIp) { showFullIp = false; persistIpPref(); }
+  showFullIp = false;
   refreshIpDisplays();
 });
 $("pwdSetupBtn").addEventListener("click", guardButton($("pwdSetupBtn"), async () => {
@@ -1275,20 +1275,19 @@ async function fetchNodes(force) {
     return true;
   } catch (e) { /* viewing stays up even if the nodes read fails */ return false; }
 }
-// Eye toggle for node IPs: masked by default; revealing the full IP
-// requires the management password when one is set (verified once per
-// tab, like other unlocks). The choice persists per browser
-// (localStorage "probe-show-ip") but only takes effect while the tab
-// is unlocked. displayIp() is the single place every IP display reads
+// Eye toggle for node IPs: always masked by default on every page
+// load; revealing the full IP is a per-session choice that requires
+// the management password when one is set (verified once per tab,
+// like other unlocks). Nothing is persisted: a reload always starts
+// masked. displayIp() is the single place every IP display reads
 // through: stat card, Nodes panel, resolved-IP lines, channel details.
 let showFullIp = false;
-try { showFullIp = localStorage.getItem("probe-show-ip") === "1"; } catch (e) { /* private mode: stay masked */ }
+try { localStorage.removeItem("probe-show-ip"); } catch (e) { /* stale pref from the old persistent toggle: ignore */ }
 let pendingIpReveal = false;
 const EYE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
 function ipsRevealed() { return showFullIp && (!authState.passwordSet || authState.authed); }
 function displayIp(ip) { return ipsRevealed() ? ip : maskIp(ip); }
-function persistIpPref() { try { localStorage.setItem("probe-show-ip", showFullIp ? "1" : "0"); } catch (e) { /* private mode */ } }
 function refreshIpDisplays() {
   renderIpEyeBtn(); renderNodeStat();
   if ($("nodesPanel").classList.contains("open")) renderNodesPanel();
@@ -1296,7 +1295,7 @@ function refreshIpDisplays() {
 }
 function completePendingIpReveal() {
   if (!pendingIpReveal) return;
-  pendingIpReveal = false; showFullIp = true; persistIpPref();
+  pendingIpReveal = false; showFullIp = true;
 }
 function renderIpEyeBtn() {
   const btn = $("ipEyeBtn");
@@ -1307,9 +1306,9 @@ function renderIpEyeBtn() {
 }
 $("ipEyeBtn").addEventListener("click", async (e) => {
   e.stopPropagation();
-  if (ipsRevealed()) { showFullIp = false; persistIpPref(); refreshIpDisplays(); return; }
+  if (ipsRevealed()) { showFullIp = false; refreshIpDisplays(); return; }
   if (!authState.loaded) { try { await loadAuthStatus(); } catch (err) { /* stay masked on failure */ } }
-  if (!authState.passwordSet || authState.authed) { showFullIp = true; persistIpPref(); refreshIpDisplays(); return; }
+  if (!authState.passwordSet || authState.authed) { showFullIp = true; refreshIpDisplays(); return; }
   pendingIpReveal = true; openPwdPanel();
 });
 renderIpEyeBtn();
