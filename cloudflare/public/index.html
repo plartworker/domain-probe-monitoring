@@ -24,6 +24,11 @@ h1 { color: #fff; margin: 4px 0 8px; font-size: 1.857rem; font-weight: 700; lett
 .stat { padding: 10px; text-align: left; }
 .stat.offline { border: 2px solid #ef4444; }
 .stat .label { font-size: 0.929rem; color: #4b5563; margin-bottom: 4px; }
+.stat .label-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.stat .label-row .label { margin-bottom: 0; }
+.eye-btn { border: none; background: transparent; padding: 2px; min-height: 0; line-height: 0; color: #6b7280; box-shadow: none; }
+.eye-btn:hover { color: #2563eb; background: transparent; }
+.eye-btn svg { width: 16px; height: 16px; display: block; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 .dot.blue { background: #3b82f6; } .dot.green { background: #22c55e; } .dot.red { background: #ef4444; }
 .dot.amber { background: #f59e0b; } .dot.grey { background: #9ca3af; } .dot.violet { background: #8b5cf6; }
@@ -198,7 +203,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
     <div class="glass stat"><div class="label" id="totalLabel">服务器总数</div><div class="num"><span class="dot blue"></span><span id="statTotal">0</span></div></div>
     <div class="glass stat"><div class="label" id="onlineLabel">在线服务器</div><div class="num"><span class="dot green"></span><span id="statOnline">0</span></div></div>
     <div class="glass stat offline"><div class="label" id="offlineLabel">离线服务器</div><div class="num"><span class="dot red"></span><span id="statOffline">0</span></div></div>
-    <div class="glass stat"><div class="label" id="nodesLabel">节点</div><div class="num"><span class="dot violet"></span><span id="statNodes">0</span></div><div class="nodes-list" id="nodeList"></div></div>
+    <div class="glass stat"><div class="label-row"><div class="label" id="nodesLabel">节点</div><button class="eye-btn" id="ipEyeBtn" type="button" aria-label="显示完整 IP" title="显示完整 IP"></button></div><div class="num"><span class="dot violet"></span><span id="statNodes">0</span></div><div class="nodes-list" id="nodeList"></div></div>
   </section>
 
   <div class="glass statusbar"><span class="dot blue"></span><span id="statusText">服务端探针运行中 · 下一轮 — · 上一轮 — · 降级 0 · 未知 0</span></div>
@@ -500,7 +505,7 @@ const I18N = {
     stats: "历史统计", statsUptime: "可用率", statsAvgLatency: "平均延迟", statsChecks: "检查次数",
     stats7: "7 天", stats30: "30 天", statsEmpty: "暂无历史数据，统计从今天开始积累。", statsLatency: "延迟",
     statsViewAvail: "可用率", statsViewStages: "分阶段延迟", statsStagesEmpty: "分阶段数据从本次更新后开始积累，暂无可画的分段记录。",
-    nodes: "节点", nodesNone: "暂无节点", nodesEmpty: "暂无节点上报。先签发一个令牌，再到节点机器上运行 reporter。", nodesIssue: "签发令牌",
+    nodes: "节点", nodesNone: "暂无节点", showIp: "显示完整 IP", hideIp: "隐藏 IP", nodesEmpty: "暂无节点上报。先签发一个令牌，再到节点机器上运行 reporter。", nodesIssue: "签发令牌",
     nodesNodeId: "节点 ID（如：法兰克福），留空自动生成", nodesTokenOnce: "令牌只显示一次，请立即复制保存。",
     nodesLastReport: "最后上报", nodesJustNow: "刚刚", nodesAgo: "{n} 分钟前", nodesStale: "失联",
     nodesRemove: "删除", nodesConfirmRemove: "删除节点 ", nodesLine: "节点", nodesProbes: "{n} 个探针", divergent: "单节点异常",
@@ -555,7 +560,7 @@ const I18N = {
     stats: "History", statsUptime: "Uptime", statsAvgLatency: "Avg latency", statsChecks: "Checks",
     stats7: "7 days", stats30: "30 days", statsEmpty: "No history yet — stats accumulate from today.", statsLatency: "Latency",
     statsViewAvail: "Availability", statsViewStages: "Stage latency", statsStagesEmpty: "Stage breakdowns accumulate from this update — no stage records yet.",
-    nodes: "Nodes", nodesNone: "No nodes", nodesEmpty: "No node reports yet. Issue a token, then run the reporter on the node machine.", nodesIssue: "Issue token",
+    nodes: "Nodes", nodesNone: "No nodes", showIp: "Show full IP", hideIp: "Hide IP", nodesEmpty: "No node reports yet. Issue a token, then run the reporter on the node machine.", nodesIssue: "Issue token",
     nodesNodeId: "Node ID (e.g. frankfurt), blank for auto", nodesTokenOnce: "The token is shown only once — copy it now.",
     nodesLastReport: "Last report", nodesJustNow: "just now", nodesAgo: "{n}m ago", nodesStale: "unreachable",
     nodesRemove: "Remove", nodesConfirmRemove: "Remove node ", nodesLine: "Nodes", nodesProbes: "{n} probes", divergent: "Single-node anomaly",
@@ -1247,11 +1252,33 @@ async function fetchNodes(force) {
     return true;
   } catch (e) { /* viewing stays up even if the nodes read fails */ return false; }
 }
+// Eye toggle for node IPs: masked by default; the choice persists per
+// browser (localStorage "probe-show-ip"). displayIp() is the single
+// place both the stat card and the Nodes panel read the IP through.
+let showFullIp = false;
+try { showFullIp = localStorage.getItem("probe-show-ip") === "1"; } catch (e) { /* private mode: stay masked */ }
+const EYE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+function displayIp(ip) { return showFullIp ? ip : maskIp(ip); }
+function renderIpEyeBtn() {
+  const btn = $("ipEyeBtn");
+  btn.innerHTML = showFullIp ? EYE_OFF_SVG : EYE_SVG;
+  const label = t(showFullIp ? "hideIp" : "showIp");
+  btn.setAttribute("aria-label", label);
+  btn.title = label;
+}
+$("ipEyeBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  showFullIp = !showFullIp;
+  try { localStorage.setItem("probe-show-ip", showFullIp ? "1" : "0"); } catch (err) { /* private mode */ }
+  renderIpEyeBtn(); renderNodeStat(); renderNodesPanel();
+});
+renderIpEyeBtn();
 function renderNodeStat() {
   $("statNodes").textContent = nodeReports.length;
   const list = $("nodeList");
   if (!nodeReports.length) { list.innerHTML = '<div class="nodes-none">' + esc(t("nodesNone")) + "</div>"; return; }
-  list.innerHTML = nodeReports.map((n) => '<div class="node-row' + (n.stale ? " stale" : "") + '"><span>' + esc(n.nodeId) + '</span><span class="ip">' + esc(maskIp(n.ip) || "—") + "</span></div>").join("");
+  list.innerHTML = nodeReports.map((n) => '<div class="node-row' + (n.stale ? " stale" : "") + '"><span>' + esc(n.nodeId) + '</span><span class="ip">' + esc(displayIp(n.ip) || "—") + "</span></div>").join("");
 }
 function fmtStaleDuration(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -1291,7 +1318,7 @@ function renderNodesPanel() {
   if (!nodeReports.length) { list.innerHTML = '<div class="hint">' + esc(t("nodesEmpty")) + "</div>"; return; }
   list.innerHTML = nodeReports.map((n) => {
     const age = n.stale ? t("nodesStale") : (n.ageMs < 60000 ? t("nodesJustNow") : t("nodesAgo").replace("{n}", String(Math.round(n.ageMs / 60000))));
-    return '<div class="node-item"><div><b>' + esc(n.nodeId) + "</b><span class=\"hint\">" + esc(t("nodesLastReport")) + " " + esc(age) + " · " + esc(t("nodesProbes").replace("{n}", String(n.results.length))) + (n.ip ? " · " + esc(maskIp(n.ip)) : "") + "</span></div>" +
+    return '<div class="node-item"><div><b>' + esc(n.nodeId) + "</b><span class=\"hint\">" + esc(t("nodesLastReport")) + " " + esc(age) + " · " + esc(t("nodesProbes").replace("{n}", String(n.results.length))) + (n.ip ? " · " + esc(displayIp(n.ip)) : "") + "</span></div>" +
       '<button type="button" class="danger" data-node="' + esc(n.nodeId) + '">' + esc(t("nodesRemove")) + "</button></div>";
   }).join("");
   list.querySelectorAll("[data-node]").forEach((btn) => btn.addEventListener("click", guardButton(btn, async () => {
@@ -1749,7 +1776,7 @@ function applyLang() {
   $("pageTitle").textContent = t("title");
   $("langToggle").textContent = lang === "zh" ? "English" : "中文";
   $("fontSizeLabel").textContent = t("fontSizeLabel");
-  $("totalLabel").textContent = t("total"); $("onlineLabel").textContent = t("online"); $("offlineLabel").textContent = t("offline"); $("nodesLabel").textContent = t("nodes"); renderNodeStat();
+  $("totalLabel").textContent = t("total"); $("onlineLabel").textContent = t("online"); $("offlineLabel").textContent = t("offline"); $("nodesLabel").textContent = t("nodes"); renderNodeStat(); renderIpEyeBtn();
   $("domainInput").placeholder = t("addPlaceholder");
   $("addBtn").textContent = t("addProbe");
   $("intervalLabel").textContent = t("pollInterval");
