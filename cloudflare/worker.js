@@ -1798,7 +1798,7 @@ function badgeResponse(state, params) {
     else { value = online + "/" + total + " online"; color = "#4c1"; }
   }
   return new Response(badgeSvg(label, value, color), {
-    headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff" },
+    headers: Object.assign({ "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=60" }, SECURITY_HEADERS),
   });
 }
 
@@ -1891,10 +1891,21 @@ const STATUS_HTML = '<!DOCTYPE html>\n' +
 
 // ---------- Request handling ----------
 
+// Security headers on every response this Worker serves: API JSON,
+// the status page, and the badge. The main page (INDEX_HTML) gets
+// the same table from cf_deploy.py's generated block. No CSP: the
+// pages use inline scripts/styles, so a strict policy would need
+// nonces or a rewrite; the headers below are safe as-is.
+const SECURITY_HEADERS = {
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Referrer-Policy": "no-referrer",
+};
 function jsonResponse(obj, statusCode, extraHeaders) {
   return new Response(JSON.stringify(obj), {
     status: statusCode || 200,
-    headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, extraHeaders || {}),
+    headers: Object.assign({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }, SECURITY_HEADERS, extraHeaders || {}),
   });
 }
 
@@ -2005,7 +2016,7 @@ export default {
       // state and no password; the badge reads probe state only.
       if (pathname === "/status" && request.method === "GET") {
         return new Response(STATUS_HTML, {
-          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" },
+          headers: Object.assign({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" }, SECURITY_HEADERS),
         });
       }
       if (pathname === "/badge.svg" && request.method === "GET") {
@@ -2016,6 +2027,9 @@ export default {
         await ensureDailyReset(env, badgeState);
         return badgeResponse(badgeState, url.searchParams);
       }
+      // Deploy note: cf_deploy.py string-matches the block below
+      // verbatim; keep its shape (the deployed page response is
+      // generated from it, with SECURITY_HEADERS merged in).
       if (!pathname.startsWith("/api/")) {
         if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
           return await env.ASSETS.fetch(request);
