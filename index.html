@@ -626,6 +626,24 @@ function translateReason(reason) {
 const $ = (id) => document.getElementById(id);
 
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+// Mask an IP for display: IPv4 keeps the first and last octets and the two
+// middle octets become one "*" per digit (92.6.107.75 -> 92.*.***.75).
+// IPv6 keeps the first and last groups, middle groups masked per character.
+function maskIp(ip) {
+  if (!ip || typeof ip !== "string") return ip;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) {
+    return ip.split(".").map((g, i) => (i === 1 || i === 2) ? "*".repeat(g.length) : g).join(".");
+  }
+  if (ip.indexOf(":") !== -1) {
+    const parts = ip.split(":");
+    let first = -1, last = -1;
+    parts.forEach((p, i) => { if (p !== "") { if (first === -1) first = i; last = i; } });
+    if (first !== -1 && last > first) {
+      return parts.map((p, i) => (p !== "" && i !== first && i !== last) ? "*".repeat(p.length) : p).join(":");
+    }
+  }
+  return ip;
+}
 function statusLabel(s) { return { online: t("statusOnline"), degraded: t("statusDegraded"), offline: t("statusOffline"), unknown: t("statusUnknown") }[s] || s; }
 function statusDot(s) { return { online: "green", degraded: "amber", offline: "red", unknown: "grey" }[s] || "grey"; }
 function fmtTime(iso) { const d = new Date(iso); if (isNaN(d)) return "—"; const p = (n) => String(n).padStart(2, "0"); return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()); }
@@ -1233,7 +1251,7 @@ function renderNodeStat() {
   $("statNodes").textContent = nodeReports.length;
   const list = $("nodeList");
   if (!nodeReports.length) { list.innerHTML = '<div class="nodes-none">' + esc(t("nodesNone")) + "</div>"; return; }
-  list.innerHTML = nodeReports.map((n) => '<div class="node-row' + (n.stale ? " stale" : "") + '"><span>' + esc(n.nodeId) + '</span><span class="ip">' + esc(n.ip || "—") + "</span></div>").join("");
+  list.innerHTML = nodeReports.map((n) => '<div class="node-row' + (n.stale ? " stale" : "") + '"><span>' + esc(n.nodeId) + '</span><span class="ip">' + esc(maskIp(n.ip) || "—") + "</span></div>").join("");
 }
 function fmtStaleDuration(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -1273,7 +1291,7 @@ function renderNodesPanel() {
   if (!nodeReports.length) { list.innerHTML = '<div class="hint">' + esc(t("nodesEmpty")) + "</div>"; return; }
   list.innerHTML = nodeReports.map((n) => {
     const age = n.stale ? t("nodesStale") : (n.ageMs < 60000 ? t("nodesJustNow") : t("nodesAgo").replace("{n}", String(Math.round(n.ageMs / 60000))));
-    return '<div class="node-item"><div><b>' + esc(n.nodeId) + "</b><span class=\"hint\">" + esc(t("nodesLastReport")) + " " + esc(age) + " · " + esc(t("nodesProbes").replace("{n}", String(n.results.length))) + (n.ip ? " · " + esc(n.ip) : "") + "</span></div>" +
+    return '<div class="node-item"><div><b>' + esc(n.nodeId) + "</b><span class=\"hint\">" + esc(t("nodesLastReport")) + " " + esc(age) + " · " + esc(t("nodesProbes").replace("{n}", String(n.results.length))) + (n.ip ? " · " + esc(maskIp(n.ip)) : "") + "</span></div>" +
       '<button type="button" class="danger" data-node="' + esc(n.nodeId) + '">' + esc(t("nodesRemove")) + "</button></div>";
   }).join("");
   list.querySelectorAll("[data-node]").forEach((btn) => btn.addEventListener("click", guardButton(btn, async () => {
