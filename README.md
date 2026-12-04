@@ -42,7 +42,7 @@ A second machine can probe the same list from its own network and upload its res
 2. On the node machine, from this repository root:
 
 ```sh
-REPORT_MODE=1 REPORT_URL=https://est.cloudknow.cc.cd NODE_ID=frankfurt NODE_TOKEN=<token> node server.js
+REPORT_MODE=1 REPORT_URL=https://est.tst.loc.cc NODE_ID=frankfurt NODE_TOKEN=<token> node server.js
 ```
 
 It probes once a minute (`REPORT_INTERVAL_MS` overrides the interval, minimum 10 seconds) and logs each upload. A systemd unit keeps it running:
@@ -57,7 +57,7 @@ Wants=network-online.target
 User=ubuntu
 WorkingDirectory=/path/to/domain-probe-monitoring
 Environment=REPORT_MODE=1
-Environment=REPORT_URL=https://est.cloudknow.cc.cd
+Environment=REPORT_URL=https://est.tst.loc.cc
 Environment=NODE_ID=frankfurt
 EnvironmentFile=/path/to/reporter.env
 ExecStart=/usr/bin/node server.js

@@ -3,7 +3,7 @@
 > 本文件梳理本站的全部功能点，中英双语对照：每节先中文、后英文。
 > This document lists every feature of the site, bilingual: each section gives Chinese first, then English.
 
-运行地址 / Live at: <https://est.cloudknow.cc.cd>（另有 `https://domain-probe-monitoring.cloudknow.workers.dev`）。代码见 `cloudflare/worker.js`（Worker + D1）与 `server.js`（Node 单机版）；数据库脚本见 `cloudflare/db/`。
+运行地址 / Live at: <https://est.tst.loc.cc>（另有 `https://est.cloudknow.cc.cd` 与 `https://domain-probe-monitoring.cloudknow.workers.dev`）。代码见 `cloudflare/worker.js`（Worker + D1）与 `server.js`（Node 单机版）；数据库脚本见 `cloudflare/db/`。
 
 ## 0. 一句话总览 / Overview
 
@@ -91,9 +91,9 @@ English: `GET /status` is a shareable read-only status page: no password UI, no 
 
 ## 14. 存储、部署与运行模式 / Storage, Deployment & Runtime Modes
 
-中文：Worker 版状态全部存在 Cloudflare D1 数据库 `domain-probe-monitoring` 的单表 `kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL)` 中，一行一个状态键，键的完整清单见 `cloudflare/db/schema.sql`；Cron Trigger `*/1 * * * *` 驱动后台巡检。自定义域名 `est.cloudknow.cc.cd` 与 workers.dev 地址同时在线。Node 单机版（`server.js`，零依赖）把状态存为 `data/` 下的 JSON 文件，可直接跑，也可用 `REPORT_MODE=1` + `REPORT_URL` + `NODE_ID` + `NODE_TOKEN` + `REPORT_INTERVAL_MS`（默认 60 秒，最小 10 秒）作上报节点，配 systemd 可长期托管。
+中文：Worker 版状态全部存在 Cloudflare D1 数据库 `domain-probe-monitoring` 的单表 `kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL)` 中，一行一个状态键，键的完整清单见 `cloudflare/db/schema.sql`；Cron Trigger `*/1 * * * *` 驱动后台巡检。自定义域名 `est.tst.loc.cc`（另有 `est.cloudknow.cc.cd`）与 workers.dev 地址同时在线。Node 单机版（`server.js`，零依赖）把状态存为 `data/` 下的 JSON 文件，可直接跑，也可用 `REPORT_MODE=1` + `REPORT_URL` + `NODE_ID` + `NODE_TOKEN` + `REPORT_INTERVAL_MS`（默认 60 秒，最小 10 秒）作上报节点，配 systemd 可长期托管。
 
-English: The Worker build persists all state in the Cloudflare D1 database `domain-probe-monitoring`, in the single table `kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL)` — one row per state key; the full key inventory is documented in `cloudflare/db/schema.sql`. A Cron Trigger (`*/1 * * * *`) drives background rounds. The custom domain `est.cloudknow.cc.cd` and the workers.dev URL are both live. The standalone Node build (`server.js`, zero dependencies) stores state as JSON files under `data/`; it can run directly, or act as a reporter node with `REPORT_MODE=1` plus `REPORT_URL`, `NODE_ID`, `NODE_TOKEN`, and `REPORT_INTERVAL_MS` (default 60 s, minimum 10 s), hosted long-term under systemd.
+English: The Worker build persists all state in the Cloudflare D1 database `domain-probe-monitoring`, in the single table `kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL)` — one row per state key; the full key inventory is documented in `cloudflare/db/schema.sql`. A Cron Trigger (`*/1 * * * *`) drives background rounds. The custom domains `est.tst.loc.cc` (plus `est.cloudknow.cc.cd`) and the workers.dev URL are all live. The standalone Node build (`server.js`, zero dependencies) stores state as JSON files under `data/`; it can run directly, or act as a reporter node with `REPORT_MODE=1` plus `REPORT_URL`, `NODE_ID`, `NODE_TOKEN`, and `REPORT_INTERVAL_MS` (default 60 s, minimum 10 s), hosted long-term under systemd.
 
 ## 15. HTTP API 一览 / HTTP API Reference
 
