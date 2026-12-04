@@ -2,6 +2,10 @@
 
 Domain Probe Monitoring monitors up to 20 domains server-side. It judges each domain in four layers — DNS (A, AAAA, CNAME via DoH), TCP connect to port 443 (or 80), TLS handshake, HTTP status (only 200/301/302 pass; a 429 rate limit degrades instead of failing) — short-circuiting at the first failed stage, which the card names. Cards show status, availability, latency, and history. Backgrounds and responsive layouts are supported.
 
+## 部署服务
+
+想在自己的 Cloudflare 账号上跑一套？提供部署服务：基础版 ¥150（Worker + D1 + 域名绑定 + 告警调通），标准版 ¥350（加自有节点与多节点共识），年度代维 ¥800/年。演示站：<https://est.tst.loc.cc>。详情、流程与安全规则见 [SERVICE.md](SERVICE.md)（价格为建议价）。
+
 ## Run
 
 ```sh
