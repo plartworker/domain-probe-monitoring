@@ -214,10 +214,21 @@ async function loadState(env, options) {
     // chunk rows (and the manifest) with NOT LIKE. The legacy
     // single-row default-background key does not match the pattern
     // and still loads when present.
+    // D1 read-row optimization (2026-12-26): loadState only consumes
+    // the fixed keys below (plus default-bg-* chunks for the
+    // background endpoints). Reading the whole kv_store (138 rows:
+    // daily:* history, node-report:*, auth-fail:*...) on every
+    // request/cron minute burned ~1.2M read rows/day; fetch by
+    // primary key instead (~12 rows).
+    const stateKeys = ["probes", "background", "count-date", "last-full-round-at",
+      "events", "alert-settings", "admin-password", "admin-password-salt",
+      "admin-password-hash", "settings", "authority-config", "node-stale-alerts",
+      "default-background"];
+    const marks = stateKeys.map(() => "?").join(",");
     const sql = options && options.skipBackgroundChunks
-      ? "SELECT key, value FROM kv_store WHERE key NOT LIKE 'default-bg-%'"
-      : "SELECT key, value FROM kv_store";
-    const rows = await env.PROBE_DB.prepare(sql).all();
+      ? `SELECT key, value FROM kv_store WHERE key IN (${marks})`
+      : `SELECT key, value FROM kv_store WHERE key IN (${marks}) OR (key >= 'default-bg-' AND key < 'default-bg.')`;
+    const rows = await env.PROBE_DB.prepare(sql).bind(...stateKeys).all();
     for (const row of (rows && rows.results) || []) byKey[row.key] = row.value;
   } catch {
     // Empty/missing table: fall through with defaults.
@@ -626,7 +637,7 @@ export function resolveAuthority(domain, authorityConfig, nodeReports, now) {
 }
 
 async function readNodeReports(env) {
-  const all = await env.PROBE_DB.prepare("SELECT key, value FROM kv_store WHERE key LIKE 'node-report:%'").all();
+  const all = await env.PROBE_DB.prepare("SELECT key, value FROM kv_store WHERE key >= 'node-report:' AND key < 'node-report;'").all();
   const rows = ((all && all.results) || []).map((r) => {
     try { return JSON.parse(r.value); } catch { return null; }
   }).filter((r) => r && typeof r === "object" && typeof r.nodeId === "string" && Array.isArray(r.results));
@@ -1604,7 +1615,7 @@ async function pruneDailyStats(env) {
     const marker = await env.PROBE_DB.prepare("SELECT value FROM kv_store WHERE key = ?1").bind("stats-pruned-date").first();
     if (marker && marker.value === today) return;
     const cutoff = dateKeyDaysAgo(35);
-    const all = await env.PROBE_DB.prepare("SELECT key FROM kv_store").all();
+    const all = await env.PROBE_DB.prepare("SELECT key FROM kv_store WHERE key >= 'daily:' AND key < 'daily;'").all();
     const keys = ((all && all.results) || []).map((r) => r.key).filter((k) => typeof k === "string" && k.startsWith("daily:"));
     for (const k of keys) {
       if (k.slice(k.lastIndexOf(":") + 1) < cutoff) await dbDelete(env, k);

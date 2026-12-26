@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>域名探针监控</title>
+<link rel="icon" type="image/png" href="/logo.png">
 <style>
 * { box-sizing: border-box; }
 html { font-size: 12px; }
@@ -198,7 +199,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
 <body>
 <div id="backdrop" aria-hidden="true"><img id="backdropImg" alt=""></div>
 <main>
-  <div class="header-row"><h1 id="pageTitle">域名探针监控</h1><div class="header-actions"><span class="font-wrap"><label id="fontSizeLabel" for="fontSizeSelect">字体大小</label><select id="fontSizeSelect"><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="12" selected>12</option><option value="14">14</option><option value="16">16</option><option value="18">18</option><option value="20">20</option></select></span><button id="langToggle" type="button" class="lang-btn">English</button></div></div>
+  <div class="header-row"><h1 id="pageTitle" style="display:flex;align-items:center;gap:10px"><img src="/logo.png" alt="" width="34" height="34" style="border-radius:8px">域名探针监控</h1><div class="header-actions"><span class="font-wrap"><label id="fontSizeLabel" for="fontSizeSelect">字体大小</label><select id="fontSizeSelect"><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="12" selected>12</option><option value="14">14</option><option value="16">16</option><option value="18">18</option><option value="20">20</option></select></span><button id="langToggle" type="button" class="lang-btn">English</button></div></div>
   <section class="summary" aria-label="Summary">
     <div class="glass stat"><div class="label" id="totalLabel">服务器总数</div><div class="num"><span class="dot blue"></span><span id="statTotal">0</span></div></div>
     <div class="glass stat"><div class="label" id="onlineLabel">在线服务器</div><div class="num"><span class="dot green"></span><span id="statOnline">0</span></div></div>
