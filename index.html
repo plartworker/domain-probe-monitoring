@@ -679,15 +679,15 @@ function updateStatusBar() {
     last = fmtTime(lastRoundAt);
   }
   const head = allPaused ? t("allPausedStatus") : t("running");
-  // Degraded/unknown counts carry their status dots (amber/grey) and
-  // turn bold in their status color when nonzero, so a degraded
-  // probe is visible at a glance instead of plain text.
-  const seg = (dotClass, label, n, color) =>
-    ' · <span class="dot ' + dotClass + '" style="vertical-align:-1px"></span> ' + label + " " +
-    (n > 0 ? '<b style="color:' + color + '">' + n + "</b>" : n);
+  // Degraded/unknown counts render as status pills (same colors as
+  // the card badges) with a warning mark, dimmed at zero so a
+  // nonzero count pops at a glance.
+  const seg = (label, n, bg, fg, mark) =>
+    ' · <span style="display:inline-block;padding:1px 9px;border-radius:999px;background:' + bg + ";color:" + fg +
+    ";font-weight:700" + (n > 0 ? "" : ";opacity:.5") + '">' + mark + " " + label + " " + n + "</span>";
   el.innerHTML = esc(head + " · " + t("nextRound") + " " + secs + " " + t("sec") + " · " + t("lastRoundShort") + " " + last)
-    + seg("amber", t("degraded"), lastCounts.degraded, "#b45309")
-    + seg("grey", t("unknown"), lastCounts.unknown, "#6b7280")
+    + seg(t("degraded"), lastCounts.degraded, "rgba(245,158,11,.28)", "#92400e", "⚠")
+    + seg(t("unknown"), lastCounts.unknown, "rgba(156,163,175,.35)", "#374151", "?")
     + (groupCount > 1 ? esc(" · " + t("groupRound").replace("{x}", String(roundGroup + 1)).replace("{y}", String(groupCount))) : "");
 }
 function dnsIpInfo(p) {
