@@ -10,10 +10,17 @@
 
 const PRESETS = ["doc.hidns.vip", "google.com", "github.com", "cloudflare.com", "baidu.com"];
 // Layered judgement (see dominpro.md design): DNS -> TCP -> TLS -> HTTP,
-// short-circuiting at the first failed stage. The DNS stage queries only
+// short-circuiting at the first failed stage. The DNS stage considers only
 // A/AAAA/CNAME: a domain with nothing but NS records (e.g. doc.hidns.vip)
-// fails DNS here even though it is resolvable in the wider sense.
-const DNS_TYPES = ["A", "AAAA", "CNAME"];
+// fails DNS here even though it is resolvable in the wider sense. Only A
+// and AAAA are queried — a CNAME chain rides along in those answers, so
+// the CNAME method is derived from answer record types. That keeps each
+// probe at 2 DoH subrequests: a full round shares the Workers free-plan
+// budget of 50 subrequests per invocation, and 8+ probes at 3 queries
+// each (plus TCP connects and the HTTPS fetch) blew through it, marking
+// healthy domains offline (2026-12-26).
+const DNS_TYPES = ["A", "AAAA"];
+const DNS_RECORD_METHODS = { 1: "A", 28: "AAAA", 5: "CNAME" };
 const MAX_PROBES = 20;
 const DEFAULT_BACKGROUND_URL = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -973,15 +980,19 @@ async function loadSocketsConnect() {
   return socketsConnectCache;
 }
 
-// Try (ip, 443) for every resolved IP, then (ip, 80): the design
-// allows 443 (or 80). Returns the first success, or the last error.
+// Try (ip, 443) for the first few resolved IPs, then (first ip, 80):
+// the design allows 443 (or 80). Attempts are capped because every
+// connect() counts against the invocation's subrequest budget, shared
+// by the whole round; a domain with many dead addresses must not burn
+// the budget for the probes behind it. Returns the first success, or
+// the last error.
 async function tcpConnectStage(ips) {
   const connectFn = await loadSocketsConnect();
   if (!connectFn) {
     return { available: false, ok: null, latencyMs: null, port: null, ip: null, error: "TCP sockets unavailable in this runtime" };
   }
-  const candidates = [];
-  for (const port of [443, 80]) for (const ip of ips) candidates.push({ ip, port });
+  const candidates = ips.slice(0, 3).map((ip) => ({ ip, port: 443 }));
+  if (ips.length) candidates.push({ ip: ips[0], port: 80 });
   let lastError = "no candidate";
   let lastMs = null;
   for (const { ip, port } of candidates) {
@@ -1008,6 +1019,13 @@ async function tcpConnectStage(ips) {
       lastError = err && err.message ? err.message : String(err);
       lastMs = Date.now() - started;
       try { socket.close(); } catch { /* ignore */ }
+      // The egress proxy refused the connection outright (it does not
+      // test the target at all, e.g. direct sockets to Cloudflare's
+      // own IPs). Retrying the remaining IPs/ports only burns the
+      // round's subrequest budget — report unmeasured at once.
+      if (/proxy request failed/i.test(lastError)) {
+        return { available: false, ok: null, latencyMs: null, port: null, ip: null, error: lastError };
+      }
     }
   }
   // The egress proxy refused to attempt the connection at all (e.g.
@@ -1042,6 +1060,14 @@ async function fetchScheme(scheme, domain) {
   }
 }
 
+// The Workers free plan allows 50 subrequests per invocation, shared
+// by the whole round. Hitting it says nothing about the target — the
+// probe simply could not run — so it classifies as unknown (streaks
+// freeze, no alert), never as offline.
+function isSubrequestLimitError(msg) {
+  return /too many subrequests/i.test(String(msg || ""));
+}
+
 // Layered judgement (dominpro.md): DNS -> TCP -> TLS -> HTTP, with
 // short-circuiting at the first failed stage. A stage failure marks the
 // probe offline; latency over a band only degrades it (see
@@ -1070,19 +1096,26 @@ async function probeDomain(domain, bands) {
       dnsChannelFailed = false;
       if (r.status === 3) anyNxdomain = true;
       if (r.status === 2) anyServfail = true;
-      if (r.answers.length > 0) {
+      for (const a of r.answers) {
         anyHit = true;
-        methods.push(type);
-        for (const a of r.answers) targets.push(a.data);
+        const method = DNS_RECORD_METHODS[a.type];
+        if (method && !methods.includes(method)) methods.push(method);
+        if (!targets.includes(a.data)) targets.push(a.data);
       }
     }
   }
+  // Stable display order regardless of answer order: A, AAAA, CNAME.
+  methods.sort((x, y) => ["A", "AAAA", "CNAME"].indexOf(x) - ["A", "AAAA", "CNAME"].indexOf(y));
   const dnsMs = Date.now() - started;
 
   const ips = [];
-  for (const type of ["A", "AAAA"]) {
+  for (const type of DNS_TYPES) {
     const ans = (dnsResults[type] && dnsResults[type].answers) || [];
-    for (const a of ans) if (!ips.includes(a.data)) ips.push(a.data);
+    for (const a of ans) {
+      // Only literal addresses are TCP candidates; a CNAME answer's
+      // data is a hostname, not an IP.
+      if ((a.type === 1 || a.type === 28) && !ips.includes(a.data)) ips.push(a.data);
+    }
   }
   const firstIp = ips.length ? ips[0] : (targets.length ? targets[0] : null);
 
@@ -1126,6 +1159,14 @@ async function probeDomain(domain, bands) {
     return finish();
   }
   if (!anyHit) {
+    // A query that never ran (subrequest budget spent) proves
+    // nothing about the domain; only a clean empty answer does.
+    if (DNS_TYPES.some((type) => isSubrequestLimitError(dnsResults[type] && dnsResults[type].error))) {
+      status = "unknown";
+      reason = "Worker subrequest limit reached; cannot confirm";
+      failureStage = "DNS";
+      return finish();
+    }
     status = "offline";
     reason = anyNxdomain
       ? "NXDOMAIN: no A/AAAA/CNAME record"
@@ -1142,6 +1183,12 @@ async function probeDomain(domain, bands) {
   tcp = await tcpConnectStage(ips);
   stageTimings.tcpMs = tcp.latencyMs;
   if (tcp.ok === false && tcp.available !== false) {
+    if (isSubrequestLimitError(tcp.error)) {
+      status = "unknown";
+      reason = "Worker subrequest limit reached; cannot confirm";
+      failureStage = "TCP";
+      return finish();
+    }
     status = "offline";
     reason = "TCP connect failed: " + (tcp.error || "unreachable");
     failureStage = "TCP";
@@ -1155,6 +1202,12 @@ async function probeDomain(domain, bands) {
     http = { ...(await fetchScheme("http", domain)), scheme: "http" };
     stageTimings.ttfbMs = http.ttfbMs;
     if (!http.completed) {
+      if (isSubrequestLimitError(http.error)) {
+        status = "unknown";
+        reason = "Worker subrequest limit reached; cannot confirm";
+        failureStage = "HTTP";
+        return finish();
+      }
       status = "offline";
       reason = "HTTP request failed: " + (http.error || "unreachable");
       failureStage = "HTTP";
@@ -1164,6 +1217,12 @@ async function probeDomain(domain, bands) {
     http = { ...(await fetchScheme("https", domain)), scheme: "https" };
     stageTimings.ttfbMs = http.ttfbMs;
     if (!http.completed) {
+      if (isSubrequestLimitError(http.error)) {
+        status = "unknown";
+        reason = "Worker subrequest limit reached; cannot confirm";
+        failureStage = "TLS";
+        return finish();
+      }
       status = "offline";
       reason = "TLS handshake failed: " + (http.error || "unreachable");
       failureStage = "TLS";

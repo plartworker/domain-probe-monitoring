@@ -21,9 +21,13 @@ const DAILY_STATS_FILE = path.join(DATA_DIR, "daily-stats.json");
 
 const PRESETS = ["doc.hidns.vip", "google.com", "github.com", "cloudflare.com", "baidu.com"];
 // Layered judgement (see dominpro.md design): DNS -> TCP -> TLS -> HTTP,
-// short-circuiting at the first failed stage. The DNS stage queries only
-// A/AAAA/CNAME: a domain with nothing but NS records fails DNS here.
-const DNS_TYPES = ["A", "AAAA", "CNAME"];
+// short-circuiting at the first failed stage. The DNS stage considers only
+// A/AAAA/CNAME: a domain with nothing but NS records fails DNS here. Only
+// A and AAAA are queried — a CNAME chain rides along in those answers, so
+// the CNAME method is derived from answer record types (mirrors the
+// Worker, where each query spends the round's subrequest budget).
+const DNS_TYPES = ["A", "AAAA"];
+const DNS_RECORD_METHODS = { 1: "A", 28: "AAAA", 5: "CNAME" };
 const MAX_PROBES = 20;
 const DEFAULT_BACKGROUND_URL = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -260,12 +264,14 @@ function tcpConnect(ip, port, timeoutMs) {
   });
 }
 
-// Try (ip, 443) for every resolved IP, then (ip, 80). On success the
-// open socket is returned for the TLS/HTTP stage; the caller owns it
-// and must destroy it (httpOverSocket does so when it finishes).
+// Try (ip, 443) for the first few resolved IPs, then (first ip, 80),
+// mirroring the Worker's capped candidate list so node verdicts judge
+// the same way. On success the open socket is returned for the
+// TLS/HTTP stage; the caller owns it and must destroy it
+// (httpOverSocket does so when it finishes).
 async function tcpConnectStage(ips) {
-  const candidates = [];
-  for (const port of [443, 80]) for (const ip of ips) candidates.push({ ip, port });
+  const candidates = ips.slice(0, 3).map((ip) => ({ ip, port: 443 }));
+  if (ips.length) candidates.push({ ip: ips[0], port: 80 });
   let lastError = "no candidate";
   let lastMs = null;
   for (const { ip, port } of candidates) {
@@ -385,19 +391,26 @@ async function probeDomain(domain, bands) {
       dnsChannelFailed = false;
       if (r.status === 3) anyNxdomain = true;
       if (r.status === 2) anyServfail = true;
-      if (r.answers.length > 0) {
+      for (const a of r.answers) {
         anyHit = true;
-        methods.push(type);
-        for (const a of r.answers) targets.push(a.data);
+        const method = DNS_RECORD_METHODS[a.type];
+        if (method && !methods.includes(method)) methods.push(method);
+        if (!targets.includes(a.data)) targets.push(a.data);
       }
     }
   }
+  // Stable display order regardless of answer order: A, AAAA, CNAME.
+  methods.sort((x, y) => ["A", "AAAA", "CNAME"].indexOf(x) - ["A", "AAAA", "CNAME"].indexOf(y));
   const dnsMs = Date.now() - started;
 
   const ips = [];
-  for (const type of ["A", "AAAA"]) {
+  for (const type of DNS_TYPES) {
     const ans = (dnsResults[type] && dnsResults[type].answers) || [];
-    for (const a of ans) if (!ips.includes(a.data)) ips.push(a.data);
+    for (const a of ans) {
+      // Only literal addresses are TCP candidates; a CNAME answer's
+      // data is a hostname, not an IP.
+      if ((a.type === 1 || a.type === 28) && !ips.includes(a.data)) ips.push(a.data);
+    }
   }
   const firstIp = ips.length ? ips[0] : (targets.length ? targets[0] : null);
 

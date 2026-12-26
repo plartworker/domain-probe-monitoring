@@ -588,6 +588,7 @@ function translateReason(reason) {
   if (lang !== "zh" || !reason) return reason || "";
   if (reason === "No conclusive result") return "无确定结果";
   if (reason === "DNS channels failed; cannot confirm") return "DNS 通道失败；无法确认";
+  if (reason === "Worker subrequest limit reached; cannot confirm") return "Worker 子请求额度用完；无法确认";
   if (reason === "NXDOMAIN: no A/AAAA/CNAME record") return "NXDOMAIN：无 A/AAAA/CNAME 记录";
   if (reason === "SERVFAIL: no A/AAAA/CNAME record") return "SERVFAIL：无 A/AAAA/CNAME 记录";
   if (reason === "No A/AAAA/CNAME record") return "无 A/AAAA/CNAME 记录";

@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>域名探针监控</title>
-<link rel="icon" type="image/png" href="/logo.png">
 <style>
 * { box-sizing: border-box; }
 html { font-size: 12px; }
@@ -199,7 +198,7 @@ footer { color: rgba(255,255,255,.8); font-size: 0.929rem; margin: 8px 2px; }
 <body>
 <div id="backdrop" aria-hidden="true"><img id="backdropImg" alt=""></div>
 <main>
-  <div class="header-row"><h1 id="pageTitle" style="display:flex;align-items:center;gap:10px"><img src="/logo.png" alt="" width="34" height="34" style="border-radius:8px">域名探针监控</h1><div class="header-actions"><span class="font-wrap"><label id="fontSizeLabel" for="fontSizeSelect">字体大小</label><select id="fontSizeSelect"><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="12" selected>12</option><option value="14">14</option><option value="16">16</option><option value="18">18</option><option value="20">20</option></select></span><button id="langToggle" type="button" class="lang-btn">English</button></div></div>
+  <div class="header-row"><h1 id="pageTitle">域名探针监控</h1><div class="header-actions"><span class="font-wrap"><label id="fontSizeLabel" for="fontSizeSelect">字体大小</label><select id="fontSizeSelect"><option value="6">6</option><option value="8">8</option><option value="10">10</option><option value="12" selected>12</option><option value="14">14</option><option value="16">16</option><option value="18">18</option><option value="20">20</option></select></span><button id="langToggle" type="button" class="lang-btn">English</button></div></div>
   <section class="summary" aria-label="Summary">
     <div class="glass stat"><div class="label" id="totalLabel">服务器总数</div><div class="num"><span class="dot blue"></span><span id="statTotal">0</span></div></div>
     <div class="glass stat"><div class="label" id="onlineLabel">在线服务器</div><div class="num"><span class="dot green"></span><span id="statOnline">0</span></div></div>
@@ -589,6 +588,7 @@ function translateReason(reason) {
   if (lang !== "zh" || !reason) return reason || "";
   if (reason === "No conclusive result") return "无确定结果";
   if (reason === "DNS channels failed; cannot confirm") return "DNS 通道失败；无法确认";
+  if (reason === "Worker subrequest limit reached; cannot confirm") return "Worker 子请求额度用完；无法确认";
   if (reason === "NXDOMAIN: no A/AAAA/CNAME record") return "NXDOMAIN：无 A/AAAA/CNAME 记录";
   if (reason === "SERVFAIL: no A/AAAA/CNAME record") return "SERVFAIL：无 A/AAAA/CNAME 记录";
   if (reason === "No A/AAAA/CNAME record") return "无 A/AAAA/CNAME 记录";
@@ -1631,7 +1631,6 @@ async function checkAll(force, noPrompt) { await runCheck(force, noPrompt); awai
 // one instead of piling up overlapping requests.
 let pollRunning = false;
 async function pollTick() {
-  if (document.hidden) return;
   // The round trigger fires on EVERY tick, even while a data
   // refresh is still in flight: if it shared the guard below, a
   // slow or hung refresh would also stop all triggers, leaving
@@ -1656,7 +1655,7 @@ function startPolling() {
   // a round actually runs, so rounds land on the interval instead
   // of being quantized to multiples of the old tick period, and the
   // countdown (server nextRoundAt) stays accurate to ~2 seconds.
-  pollTimer = setInterval(pollTick, 5000);
+  pollTimer = setInterval(pollTick, 2000);
 }
 // The interval is saved only here, on an explicit user change —
 // never by the periodic ticks.
@@ -1913,7 +1912,7 @@ loadAlertSettings();
 loadAuthStatus();
 setupCardDrag();
 setInterval(updateStatusBar, 1000);
-(async () => { await refresh(); await pollTick(); startPolling(); if (window.requestIdleCallback) requestIdleCallback(() => loadBackground()); else setTimeout(loadBackground, 1500); })();
+loadBackground().then(async () => { await refresh(); await pollTick(); startPolling(); });
 </script>
 </body>
 </html>
