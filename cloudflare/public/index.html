@@ -1631,6 +1631,7 @@ async function checkAll(force, noPrompt) { await runCheck(force, noPrompt); awai
 // one instead of piling up overlapping requests.
 let pollRunning = false;
 async function pollTick() {
+  if (document.hidden) return;
   // The round trigger fires on EVERY tick, even while a data
   // refresh is still in flight: if it shared the guard below, a
   // slow or hung refresh would also stop all triggers, leaving
@@ -1655,7 +1656,7 @@ function startPolling() {
   // a round actually runs, so rounds land on the interval instead
   // of being quantized to multiples of the old tick period, and the
   // countdown (server nextRoundAt) stays accurate to ~2 seconds.
-  pollTimer = setInterval(pollTick, 2000);
+  pollTimer = setInterval(pollTick, 5000);
 }
 // The interval is saved only here, on an explicit user change —
 // never by the periodic ticks.
@@ -1912,7 +1913,7 @@ loadAlertSettings();
 loadAuthStatus();
 setupCardDrag();
 setInterval(updateStatusBar, 1000);
-loadBackground().then(async () => { await refresh(); await pollTick(); startPolling(); });
+(async () => { await refresh(); await pollTick(); startPolling(); if (window.requestIdleCallback) requestIdleCallback(() => loadBackground()); else setTimeout(loadBackground, 1500); })();
 </script>
 </body>
 </html>
