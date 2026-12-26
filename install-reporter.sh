@@ -23,34 +23,34 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # Read answers from the terminal even when the script arrives via pipe.
-exec < /dev/tty
-
-read -r -p "节点 ID（例如 东京）: " NODE_ID
+# (Per-read redirect only: a global exec < /dev/tty would cut bash off
+# from the piped script itself and hang waiting for terminal input.)
+read -r -p "节点 ID（例如 东京）: " NODE_ID < /dev/tty
 if [ -z "${NODE_ID}" ]; then
   echo "节点 ID 不能为空" >&2
   exit 1
 fi
-read -r -s -p "节点令牌（探针页面「节点」面板签发，只显示一次）: " NODE_TOKEN
+read -r -s -p "节点令牌（探针页面「节点」面板签发，只显示一次）: " NODE_TOKEN < /dev/tty
 echo
 if [ -z "${NODE_TOKEN}" ]; then
   echo "令牌不能为空" >&2
   exit 1
 fi
-read -r -p "上报地址 [${DEFAULT_REPORT_URL}]: " REPORT_URL
+read -r -p "上报地址 [${DEFAULT_REPORT_URL}]: " REPORT_URL < /dev/tty
 REPORT_URL="${REPORT_URL:-$DEFAULT_REPORT_URL}"
 
 if ! command -v node >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
   echo "安装 nodejs 与 git…"
-  apt-get update
-  apt-get install -y nodejs git
+  apt-get update </dev/null
+  apt-get install -y nodejs git </dev/null
 fi
 NODE_BIN="$(command -v node)"
 echo "Node: ${NODE_BIN} ($(node -v))"
 
 if [ -d "${INSTALL_DIR}/.git" ]; then
-  git -C "${INSTALL_DIR}" pull --ff-only
+  git -C "${INSTALL_DIR}" pull --ff-only </dev/null
 else
-  git clone "${REPO_URL}" "${INSTALL_DIR}"
+  git clone "${REPO_URL}" "${INSTALL_DIR}" </dev/null
 fi
 
 umask 077
