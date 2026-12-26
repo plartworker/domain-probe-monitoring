@@ -596,6 +596,11 @@ function translateReason(reason) {
   if (reason === "No conclusive result") return "无确定结果";
   if (reason === "DNS channels failed; cannot confirm") return "DNS 通道失败；无法确认";
   if (reason === "Worker subrequest limit reached; cannot confirm") return "Worker 子请求额度用完；无法确认";
+  const statusZh = { online: "在线", degraded: "降级", offline: "离线", unknown: "未知" };
+  let cm = reason.match(/^Consensus (online|degraded): (\d+)\/(\d+) vantages healthy; Worker verdict (\w+)(?: \((.*)\))?$/);
+  if (cm) return "共识判定" + statusZh[cm[1]] + "：" + cm[2] + "/" + cm[3] + " 个视角健康；Worker 单独判定为" + (statusZh[cm[4]] || cm[4]) + (cm[5] ? "（" + translateReason(cm[5]) + "）" : "");
+  cm = reason.match(/^Consensus offline: (\d+)\/(\d+) vantages down; Worker verdict (\w+)$/);
+  if (cm) return "共识判定离线：" + cm[1] + "/" + cm[2] + " 个视角离线；Worker 单独判定为" + (statusZh[cm[3]] || cm[3]);
   if (reason === "NXDOMAIN: no A/AAAA/CNAME record") return "NXDOMAIN：无 A/AAAA/CNAME 记录";
   if (reason === "SERVFAIL: no A/AAAA/CNAME record") return "SERVFAIL：无 A/AAAA/CNAME 记录";
   if (reason === "No A/AAAA/CNAME record") return "无 A/AAAA/CNAME 记录";
@@ -702,7 +707,11 @@ function cardLines(p) {
   if (!r) return { reason: esc(t("noProbeYet")), ipLine: "", methods: "", stage: "" };
   const methods = p.resolutionMethods || [];
   let reason;
-  if (p.failureStage) {
+  if (r.consensusOverride) {
+    // The card status came from the multi-node consensus, not the
+    // Worker's own verdict; the reason explains the vote.
+    reason = esc(translateReason(r.reason || ""));
+  } else if (p.failureStage) {
     reason = esc(t("stageFailed").replace("{stage}", p.failureStage)) + " — " + esc(translateReason(r.reason || ""));
   } else if ((p.status === "online" || p.status === "degraded") && methods.length) {
     const targets = r.targets || [];

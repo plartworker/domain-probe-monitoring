@@ -569,7 +569,45 @@ function consensusFor(domain, workerStatus, nodeReports, now) {
     if (r && typeof r.status === "string") statuses.push(r.status);
   }
   if (!statuses.length) return null;
-  return computeConsensus(workerStatus, statuses);
+  return { ...computeConsensus(workerStatus, statuses), nodeStatuses: statuses };
+}
+
+// Consensus decides the card status, not just the alert streaks
+// (2026-12-26): a single vantage point failing — the Worker's
+// shared egress IPs rate-limited, or the Worker probing its own
+// apex hostname and looping inside Cloudflare (HTTP 522) — must not
+// paint the card offline while external nodes see the site up.
+// Offline requires an offline majority of fresh votes; otherwise a
+// healthy vote wins the card (ties go healthy: one vantage reaching
+// the site proves it is up for someone). The divergent tag still
+// marks the split, and the Worker's own verdict stays in the reason.
+// Exported (named) so the harness can unit-test the override math.
+export function consensusFinalResult(result, consensus) {
+  if (!consensus || consensus.mode !== "consensus") return result;
+  const healthyVotes = consensus.voters - consensus.offlineVotes;
+  const offlineMajority = consensus.offlineVotes * 2 > consensus.voters;
+  if (offlineMajority && result.status !== "offline") {
+    return {
+      ...result,
+      status: "offline",
+      reason: "Consensus offline: " + consensus.offlineVotes + "/" + consensus.voters + " vantages down; Worker verdict " + result.status,
+      consensusOverride: true,
+      workerStatus: result.status,
+    };
+  }
+  if (!offlineMajority && healthyVotes > 0 && (result.status === "offline" || result.status === "unknown")) {
+    const status = (consensus.nodeStatuses || []).includes("degraded") ? "degraded" : "online";
+    return {
+      ...result,
+      status,
+      failureStage: null,
+      latencyLevel: "none",
+      reason: "Consensus " + status + ": " + healthyVotes + "/" + consensus.voters + " vantages healthy; Worker verdict " + result.status + (result.reason ? " (" + result.reason + ")" : ""),
+      consensusOverride: true,
+      workerStatus: result.status,
+    };
+  }
+  return result;
 }
 
 // Node tokens: each is a random 256-bit secret shown once at
@@ -1514,7 +1552,17 @@ function applyRoundResults(probes, pairs, nodeReports, authorityConfig) {
     probe.authorityNode = null;
     probe.authorityStaleMs = null;
     probe.workerEvidence = null;
-    const ev = applyResult(probe, result, consensusFor(domain, result.status, nodeReports, now));
+    const consensus = consensusFor(domain, result.status, nodeReports, now);
+    const finalResult = consensusFinalResult(result, consensus);
+    pair.result = finalResult;
+    // A consensus-healthy card counts as a healthy round for the
+    // streaks (recovery included) even when the vote split; the
+    // divergent tag still shows the split. Offline-majority rounds
+    // already carry confirmedOffline from the vote math.
+    const streakConsensus = consensus && finalResult !== result && finalResult.status !== "offline"
+      ? { ...consensus, confirmedHealthy: true, confirmedOffline: false }
+      : consensus;
+    const ev = applyResult(probe, finalResult, streakConsensus);
     if (ev) events.push(ev);
   }
   return events;
