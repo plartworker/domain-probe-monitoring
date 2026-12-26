@@ -679,8 +679,16 @@ function updateStatusBar() {
     last = fmtTime(lastRoundAt);
   }
   const head = allPaused ? t("allPausedStatus") : t("running");
-  el.textContent = head + " · " + t("nextRound") + " " + secs + " " + t("sec") + " · " + t("lastRoundShort") + " " + last + " · " + t("degraded") + " " + lastCounts.degraded + " · " + t("unknown") + " " + lastCounts.unknown
-    + (groupCount > 1 ? " · " + t("groupRound").replace("{x}", String(roundGroup + 1)).replace("{y}", String(groupCount)) : "");
+  // Degraded/unknown counts carry their status dots (amber/grey) and
+  // turn bold in their status color when nonzero, so a degraded
+  // probe is visible at a glance instead of plain text.
+  const seg = (dotClass, label, n, color) =>
+    ' · <span class="dot ' + dotClass + '" style="vertical-align:-1px"></span> ' + label + " " +
+    (n > 0 ? '<b style="color:' + color + '">' + n + "</b>" : n);
+  el.innerHTML = esc(head + " · " + t("nextRound") + " " + secs + " " + t("sec") + " · " + t("lastRoundShort") + " " + last)
+    + seg("amber", t("degraded"), lastCounts.degraded, "#b45309")
+    + seg("grey", t("unknown"), lastCounts.unknown, "#6b7280")
+    + (groupCount > 1 ? esc(" · " + t("groupRound").replace("{x}", String(roundGroup + 1)).replace("{y}", String(groupCount))) : "");
 }
 function dnsIpInfo(p) {
   const dns = (p.lastResult && p.lastResult.channels && p.lastResult.channels.dns) || {};
