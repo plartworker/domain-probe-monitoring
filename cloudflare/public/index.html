@@ -456,6 +456,11 @@ let lastCounts = { degraded: 0, unknown: 0 };
 let pollIntervalMs = 30000;
 let serverClockSkew = 0;
 let nextRoundAtMs = 0;
+// Split rounds (server-side): when active probes exceed one group,
+// each round probes one group in rotation. groupCount/roundGroup
+// mirror GET /api/probes; the status bar shows them only when > 1.
+let groupCount = 1;
+let roundGroup = 0;
 
 // Click feedback + double-click guard: while an async action runs, its
 // button is disabled (visually dimmed, clicks ignored) and re-enabled
@@ -520,6 +525,7 @@ const I18N = {
     bgFromLink: "当前背景来自链接：", bgPanelLabel: "自定义背景",
     checkAllNow: "立即巡检", addProbe: "添加探针", pollInterval: "巡检间隔",
     running: "服务端探针运行中", nextRound: "下一轮", sec: "秒", lastRoundShort: "上一轮",
+    groupRound: "分轮巡检 下一组 {x}/{y}",
     record: "记录", resolvable: "可解析", resolvedTo: "解析到", etcAddresses: "等 {n} 个地址",
     noProbeYet: "暂无检测结果", thisRound: "本轮", checkedTimes: "已检 {n} 次",
     allPausedStatus: "已全部暂停", methodsLabel: "解析方式", ttlLabel: "TTL",
@@ -575,6 +581,7 @@ const I18N = {
     bgFromLink: "Current background from link: ", bgPanelLabel: "Custom background",
     checkAllNow: "Check all now", addProbe: "Add probe", pollInterval: "Poll interval",
     running: "Server probes running", nextRound: "Next round", sec: "s", lastRoundShort: "Last round",
+    groupRound: "Split rounds, next group {x}/{y}",
     record: "record", resolvable: "Resolvable", resolvedTo: "Resolved to", etcAddresses: "({n} addresses)",
     noProbeYet: "No probe result yet", thisRound: "This round", checkedTimes: "Checked {n} times",
     allPausedStatus: "All paused", methodsLabel: "Resolution methods", ttlLabel: "TTL",
@@ -667,7 +674,8 @@ function updateStatusBar() {
     last = fmtTime(lastRoundAt);
   }
   const head = allPaused ? t("allPausedStatus") : t("running");
-  el.textContent = head + " · " + t("nextRound") + " " + secs + " " + t("sec") + " · " + t("lastRoundShort") + " " + last + " · " + t("degraded") + " " + lastCounts.degraded + " · " + t("unknown") + " " + lastCounts.unknown;
+  el.textContent = head + " · " + t("nextRound") + " " + secs + " " + t("sec") + " · " + t("lastRoundShort") + " " + last + " · " + t("degraded") + " " + lastCounts.degraded + " · " + t("unknown") + " " + lastCounts.unknown
+    + (groupCount > 1 ? " · " + t("groupRound").replace("{x}", String(roundGroup + 1)).replace("{y}", String(groupCount)) : "");
 }
 function dnsIpInfo(p) {
   const dns = (p.lastResult && p.lastResult.channels && p.lastResult.channels.dns) || {};
@@ -1603,6 +1611,8 @@ async function refresh() {
     if (String(pollIntervalMs) !== $("intervalSelect").value) $("intervalSelect").value = String(pollIntervalMs);
   }
   if (data.nextRoundAt) { const t = Date.parse(data.nextRoundAt); nextRoundAtMs = Number.isFinite(t) ? t : 0; }
+  if (typeof data.groupCount === "number") groupCount = data.groupCount;
+  if (typeof data.roundGroup === "number") roundGroup = data.roundGroup;
   allPaused = probes.length > 0 && probes.every((p) => p.paused);
   $("pauseAllBtn").textContent = allPaused ? t("resumeAll") : t("pauseAll");
   // "Last round" is the last FULL round: single-probe checks must

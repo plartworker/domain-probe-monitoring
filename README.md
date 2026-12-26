@@ -1,6 +1,6 @@
 # Domain Probe Monitoring
 
-Domain Probe Monitoring monitors up to 20 domains server-side. It judges each domain in four layers — DNS (A, AAAA, CNAME via DoH), TCP connect to port 443 (or 80), TLS handshake, HTTP status (only 200/301/302 pass; a 429 rate limit degrades instead of failing) — short-circuiting at the first failed stage, which the card names. Cards show status, availability, latency, and history. Backgrounds and responsive layouts are supported.
+Domain Probe Monitoring monitors up to 20 domains server-side. It judges each domain in four layers — DNS (A/AAAA via DoH, CNAME read from the answer chain), TCP connect to port 443 (or 80), TLS handshake, HTTP status (only 200/301/302 pass; a 429 rate limit degrades instead of failing) — short-circuiting at the first failed stage, which the card names. Cards show status, availability, latency, and history. Backgrounds and responsive layouts are supported.
 
 ## 部署服务
 

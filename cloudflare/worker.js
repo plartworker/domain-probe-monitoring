@@ -22,6 +22,20 @@ const PRESETS = ["doc.hidns.vip", "google.com", "github.com", "cloudflare.com", 
 const DNS_TYPES = ["A", "AAAA"];
 const DNS_RECORD_METHODS = { 1: "A", 28: "AAAA", 5: "CNAME" };
 const MAX_PROBES = 20;
+// Split rounds: one invocation shares the Workers free-plan budget of
+// 50 subrequests, and a probe costs ~4 (2 DoH + TCP + HTTPS fetch).
+// A full round therefore probes at most this many domains and rotates
+// through the rest on later rounds, so 20 domains stay probeable on
+// the free plan (each domain then checks every groupCount rounds).
+// At or below the group size nothing changes: one group, every round.
+const PROBE_GROUP_SIZE = 8;
+export function splitProbeGroups(domains) {
+  const groups = [];
+  for (let i = 0; i < domains.length; i += PROBE_GROUP_SIZE) {
+    groups.push(domains.slice(i, i + PROBE_GROUP_SIZE));
+  }
+  return groups.length ? groups : [[]];
+}
 const DEFAULT_BACKGROUND_URL = "https://heixmi.com/wp-content/uploads/2025/06/19.jpg";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
@@ -230,7 +244,7 @@ async function loadState(env, options) {
     const stateKeys = ["probes", "background", "count-date", "last-full-round-at",
       "events", "alert-settings", "admin-password", "admin-password-salt",
       "admin-password-hash", "settings", "authority-config", "node-stale-alerts",
-      "default-background"];
+      "default-background", "round-group"];
     const marks = stateKeys.map(() => "?").join(",");
     const sql = options && options.skipBackgroundChunks
       ? `SELECT key, value FROM kv_store WHERE key IN (${marks})`
@@ -304,6 +318,10 @@ async function loadState(env, options) {
     passwordSalt,
     passwordHash,
     pollIntervalMs: clampIntervalMs(settingsRaw && settingsRaw.pollIntervalMs),
+    // Next split-round group to probe (see PROBE_GROUP_SIZE). Stored
+    // raw and taken modulo the current group count at round time, so
+    // probe-list changes never strand the rotation.
+    roundGroup: (() => { const n = parseInt(byKey["round-group"], 10); return Number.isFinite(n) && n > 0 ? n : 0; })(),
     defaultBackground,
     seeded,
   };
@@ -1686,12 +1704,25 @@ async function pruneDailyStats(env) {
 async function runDueRound(env, state, domains, force) {
   const fullRound = !domains;
   if (!force && Date.now() - lastFullRoundMs(state) < state.pollIntervalMs) {
-    return { results: [], events: [], skipped: true, probes: state.probes };
+    return { results: [], events: [], skipped: true, probes: state.probes, groupIndex: null, groupCount: 1 };
   }
   const startIso = new Date().toISOString();
   if (!force) {
     const claimed = await claimRound(env, Date.now(), state.pollIntervalMs);
-    if (!claimed) return { results: [], events: [], skipped: true, probes: state.probes };
+    if (!claimed) return { results: [], events: [], skipped: true, probes: state.probes, groupIndex: null, groupCount: 1 };
+  }
+  // Split rounds: a full round probes one group of active domains
+  // (see PROBE_GROUP_SIZE) and rotates. The index advances only
+  // after the round saves, so a failed round retries the same group.
+  // Single-probe checks never touch the rotation.
+  let groupIndex = null;
+  let groupCount = 1;
+  let roundDomains = domains;
+  if (fullRound) {
+    const groups = splitProbeGroups(state.probes.filter((p) => !p.paused).map((p) => p.domain));
+    groupCount = groups.length;
+    groupIndex = ((state.roundGroup || 0) % groupCount + groupCount) % groupCount;
+    roundDomains = groups[groupIndex];
   }
   const prevLastFull = state.lastFullRoundAt || null;
   // Declared outside the try: the catch block below reads it to
@@ -1709,7 +1740,7 @@ async function runDueRound(env, state, domains, force) {
     await saveLastFullRoundAt(env, startIso);
   }
   try {
-    const { pairs } = await runProbeRound(state, domains);
+    const { pairs } = await runProbeRound(state, roundDomains);
     // Fresh node reports for this round's consensus verdicts.
     // Best-effort: a failed read falls back to single mode rather
     // than failing the round.
@@ -1734,7 +1765,13 @@ async function runDueRound(env, state, domains, force) {
       }
     }
     if (!applied) throw new Error("probe results could not be saved after retries");
-    return { results: pairs.map((pr) => pr.result), events: applied.events, skipped: false, probes: applied.probes };
+    if (fullRound && groupCount > 1) {
+      // Advance the rotation for the next round. Best-effort: a
+      // failed write just repeats this group once.
+      state.roundGroup = groupIndex + 1;
+      try { await dbPut(env, "round-group", String(state.roundGroup)); } catch { /* ignore */ }
+    }
+    return { results: pairs.map((pr) => pr.result), events: applied.events, skipped: false, probes: applied.probes, groupIndex, groupCount };
   } catch (e) {
     // A failed round must not consume its interval: restore the
     // clock and release the claim so the next trigger retries
@@ -2430,7 +2467,8 @@ export default {
       }
 
       if (pathname === "/api/probes" && request.method === "GET") {
-        return jsonResponse({ probes: publicProbes(state), events: state.events, serverNow: new Date().toISOString(), pollIntervalMs: state.pollIntervalMs, lastFullRoundAt: state.lastFullRoundAt || null, nextRoundAt: state.lastFullRoundAt ? new Date(Date.parse(state.lastFullRoundAt) + state.pollIntervalMs).toISOString() : null });
+        const groupCount = splitProbeGroups(state.probes.filter((p) => !p.paused).map((p) => p.domain)).length;
+        return jsonResponse({ probes: publicProbes(state), events: state.events, serverNow: new Date().toISOString(), pollIntervalMs: state.pollIntervalMs, lastFullRoundAt: state.lastFullRoundAt || null, nextRoundAt: state.lastFullRoundAt ? new Date(Date.parse(state.lastFullRoundAt) + state.pollIntervalMs).toISOString() : null, groupCount, roundGroup: groupCount > 1 ? ((state.roundGroup || 0) % groupCount) : 0 });
       }
 
       if (pathname === "/api/probes" && request.method === "POST") {
@@ -2556,11 +2594,11 @@ export default {
         // A full check runs only when due, unless the caller forces it
         // (the 立即巡检 button / first check after adding a probe).
         const force = body.force === true || !!body.domain;
-        const { results, events, skipped, probes } = await runDueRound(env, state, domains, force);
+        const { results, events, skipped, probes, groupIndex, groupCount } = await runDueRound(env, state, domains, force);
         // Events were already merged and saved by runDueRound; the
         // response carries the freshly applied probe list, not the
         // snapshot loaded before the round.
-        return jsonResponse({ results, events, skipped, probes: probes.map(publicProbe) });
+        return jsonResponse({ results, events, skipped, probes: probes.map(publicProbe), groupIndex, groupCount });
       }
 
       if (pathname === "/api/background" && request.method === "GET") {
